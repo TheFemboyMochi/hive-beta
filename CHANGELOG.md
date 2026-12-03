@@ -2,6 +2,9 @@
 
 ## 0.7.0
 
+- **Hive Remote**, a phone app (Android APK, or any phone browser): see what Hive is doing, read and continue sessions, answer approvals, and get notifications when a turn needs a yes or finishes. Off until Settings, Phone turns it on. Phones pair with a 6-digit code and can only reach an allowlist of endpoints. `tools/build_apk.py` builds the APK without Gradle.
+- **Import from OpenCode or Claude Code**: Settings, Import finds MCP servers, providers, commands, agents, AGENTS.md/CLAUDE.md and shell rules, and copies the ones you tick.
+- Settings tabs wrap instead of hiding the last one.
 - Claude joins Hive: a built-in `anthropic` provider using Anthropic's official SDK (`pip install anthropic`), and a "claude" persona that always answers on `claude-opus-5-5`. Any `claude-*` model can be picked in the model menu. Needs ANTHROPIC_API_KEY or `ant auth login`.
 - Personas can pin a model with `model = "provider/name"` in their toml.
 

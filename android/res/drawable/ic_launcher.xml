@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Three honeycomb cells around a glowing core, in Hive's amber. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#0c0b0a" android:pathData="M54,0a54,54 0,1 1,0 108a54,54 0,1 1,0 -108z" />
+    <path android:fillColor="#00000000" android:strokeColor="#e8913f" android:strokeWidth="2.5"
+        android:pathData="M54,14a40,40 0,1 1,0 80a40,40 0,1 1,0 -80z" />
+    <path android:fillColor="#f0b172" android:pathData="M42,30 L52,35.8 L52,47.3 L42,53 L32,47.3 L32,35.8 Z" />
+    <path android:fillColor="#c98d55" android:pathData="M66,30 L76,35.8 L76,47.3 L66,53 L56,47.3 L56,35.8 Z" />
+    <path android:fillColor="#e8913f" android:pathData="M54,51 L64,56.8 L64,68.3 L54,74 L44,68.3 L44,56.8 Z" />
+    <path android:fillColor="#fff4dc" android:pathData="M54,47a5,5 0,1 1,0 10a5,5 0,1 1,0 -10z" />
+</vector>

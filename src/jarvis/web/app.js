@@ -1529,6 +1529,7 @@ function renderSheet() {
   else if (sheet.pane === "profile") renderProfilePane(body);
   else if (sheet.pane === "safety") renderSafetyPane(body);
   else if (sheet.pane === "import") renderImportPane(body);
+  else if (sheet.pane === "phone") renderPhonePane(body);
   else if (sheet.pane === "feedback") renderFeedbackPane(body);
   else renderVoicePane(body);
 }
@@ -2359,6 +2360,114 @@ function renderSafetyPane(body) {
   });
 }
 
+async function renderPhonePane(body) {
+  body.appendChild(
+    el(
+      "p",
+      "lede",
+      "Check on Hive from your phone: what it is doing, approvals waiting for a yes, and the chat itself. The phone talks to a separate door on your network, and only phones you pair here can use it."
+    )
+  );
+  const holder = el("div");
+  body.appendChild(holder);
+  let status;
+  try {
+    status = await api("/api/remote");
+  } catch (err) {
+    holder.appendChild(el("p", "hintline", err.message));
+    return;
+  }
+
+  const row = el("div", "safety-row");
+  const text = el("div", "safety-text");
+  text.appendChild(el("div", "safety-label", "Phone app"));
+  text.appendChild(
+    el(
+      "div",
+      "hintline",
+      status.listening
+        ? `on, port ${status.port}`
+        : status.error || (status.enabled ? "on, starts with the server" : "off")
+    )
+  );
+  const toggle = el("button", "act" + (status.enabled ? "" : " primary"), status.enabled ? "turn off" : "turn on");
+  toggle.type = "button";
+  toggle.addEventListener("click", async () => {
+    toggle.disabled = true;
+    try {
+      await api("/api/remote/enable", { method: "POST", body: { enabled: !status.enabled } });
+      renderSheet();
+    } catch (err) {
+      toast(err.message);
+      toggle.disabled = false;
+    }
+  });
+  row.append(text, toggle);
+  holder.appendChild(row);
+  if (!status.enabled) {
+    holder.appendChild(
+      el("p", "hintline", "Get the Android app from the project's releases (hive-remote.apk), or open the address below in any phone browser once this is on.")
+    );
+    return;
+  }
+
+  holder.appendChild(el("h2", null, "Address"));
+  if (!status.addresses.length) {
+    holder.appendChild(el("p", "hintline", "No network address found. Is this computer online?"));
+  }
+  for (const address of status.addresses) {
+    const line = el("div", "phone-addr");
+    line.appendChild(el("span", "mono", address.url));
+    line.appendChild(el("span", "chip", address.kind === "tailscale" ? "Tailscale, works anywhere" : "same Wi-Fi"));
+    holder.appendChild(line);
+  }
+
+  holder.appendChild(el("h2", null, "Pair a phone"));
+  const codeBox = el("div", "phone-code", "------");
+  const make = el("button", "act primary", "show a pairing code");
+  make.type = "button";
+  let countdown = null;
+  make.addEventListener("click", async () => {
+    try {
+      const data = await api("/api/remote/code", { method: "POST", body: {} });
+      codeBox.textContent = data.code.replace(/(\d{3})(\d{3})/, "$1 $2");
+      let left = data.expires_in;
+      clearInterval(countdown);
+      countdown = setInterval(() => {
+        left -= 1;
+        if (left <= 0 || !document.body.contains(codeBox)) {
+          clearInterval(countdown);
+          codeBox.textContent = "------";
+          hint.textContent = "code expired";
+        } else {
+          hint.textContent = `type it in the app within ${Math.ceil(left / 60)} min. One use.`;
+        }
+      }, 1000);
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+  const hint = el("p", "hintline", "Open the app (or the address above), then type the code.");
+  holder.append(codeBox, hint, make);
+
+  holder.appendChild(el("h2", null, "Paired phones"));
+  if (!status.devices.length) holder.appendChild(el("p", "hintline", "None yet."));
+  for (const device of status.devices) {
+    const line = el("div", "safety-row");
+    const info = el("div", "safety-text");
+    info.appendChild(el("div", "safety-label", device.name));
+    info.appendChild(el("div", "hintline", `last seen ${new Date(device.last_seen * 1000).toLocaleString()}`));
+    const revoke = el("button", "act", "unpair");
+    revoke.type = "button";
+    revoke.addEventListener("click", async () => {
+      await api("/api/remote/revoke", { method: "POST", body: { device: device.id } });
+      renderSheet();
+    });
+    line.append(info, revoke);
+    holder.appendChild(line);
+  }
+}
+
 const IMPORT_KINDS = {
   mcp: "MCP servers",
   provider: "Providers",
@@ -2626,7 +2735,7 @@ async function boot() {
     if (location.hash.startsWith("#settings")) {
       const pane = location.hash.split("/")[1];
       await openSettings(
-        ["personas", "models", "profile", "safety", "voice", "import", "feedback"].includes(pane)
+        ["personas", "models", "profile", "safety", "voice", "import", "phone", "feedback"].includes(pane)
           ? pane
           : "personas"
       );

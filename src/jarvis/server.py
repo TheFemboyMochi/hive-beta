@@ -19,7 +19,7 @@ import re
 import threading
 import time
 from datetime import datetime
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -153,6 +153,10 @@ class Service:
         self.log.prune()
         self.conversations: dict[str, Conversation] = {}
         self.jobs: dict[str, Job] = {}
+        from .remote import RemoteAccess
+
+        self.remote = RemoteAccess(cfg.remote.state)
+        self.remote_listener = None  # set by serve(); None in tests and the REPL
         self.active: dict[str, Job] = {}
         self.turn_locks: dict[str, threading.Lock] = {}
         self.lock = threading.RLock()
@@ -287,6 +291,35 @@ class Service:
         target = self.open(session_id).set_workdir(str(self._check_workdir(path)))
         self.sessions.set_workdir(session_id, str(target))
         return str(target)
+
+    # -- the phone ------------------------------------------------------
+
+    def remote_status(self) -> dict:
+        from .remote import addresses
+
+        listener = self.remote_listener
+        port = self.cfg.remote.port
+        return {
+            "enabled": self.cfg.remote.enabled,
+            "listening": bool(listener and listener.running),
+            "error": listener.error if listener else "",
+            "port": port,
+            "addresses": [
+                {**row, "url": f"http://{row['ip']}:{port}"} for row in addresses()
+            ],
+            "devices": self.remote.view(),
+        }
+
+    def set_remote(self, enabled: bool) -> dict:
+        set_table(self.config_path(), "remote", {"enabled": enabled})
+        self.cfg = replace(self.cfg, remote=replace(self.cfg.remote, enabled=enabled))
+        listener = self.remote_listener
+        if listener is not None:
+            if enabled:
+                listener.start()
+            else:
+                listener.stop()
+        return self.remote_status()
 
     def set_model(self, session_id: str, model: str) -> str:
         """Pin a model for this session, or "" to go back to the router."""
@@ -1086,6 +1119,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/commands":
             self._json({"commands": service.commands()})
             return
+        if path == "/api/remote":
+            self._json(service.remote_status())
+            return
+        if path == "/api/remote/activity":
+            from .remote import activity
+
+            self._json(activity(service))
+            return
         if path == "/api/import":
             from .importer import scan
 
@@ -1190,6 +1231,18 @@ class Handler(BaseHTTPRequestHandler):
         if match and method == "DELETE":
             service.delete_persona(match.group(1))
             self._json({"deleted": match.group(1)})
+            return
+        if path == "/api/remote/code" and method == "POST":
+            self._json(service.remote.new_code())
+            return
+        if path == "/api/remote/enable" and method == "POST":
+            data = self._body()
+            self._json(service.set_remote(bool(data.get("enabled"))))
+            return
+        if path == "/api/remote/revoke" and method == "POST":
+            data = self._body()
+            service.remote.revoke(str(data.get("device") or ""))
+            self._json(service.remote_status())
             return
         if path == "/api/import" and method == "POST":
             from .importer import apply
@@ -1351,10 +1404,119 @@ class Server(ThreadingHTTPServer):
         super().__init__(address, Handler)
 
 
+# -- the phone's door ----------------------------------------------------
+
+# What a paired phone may do: look, approve, talk. Never settings, memory edits,
+# imports or anything that changes how Hive itself is set up.
+REMOTE_GET = [
+    r"/api/state",
+    r"/api/sessions",
+    r"/api/sessions/[\w-]+",
+    r"/api/jobs/[\w-]+",
+    r"/api/remote/activity",
+]
+REMOTE_WRITE = [
+    ("POST", r"/api/sessions"),
+    ("POST", r"/api/sessions/[\w-]+/messages"),
+    ("POST", r"/api/jobs/[\w-]+/approval"),
+]
+REMOTE_STATIC = {"mobile.html", "mobile.js", "mobile.css", "md.js", "orb.js"}
+
+
+class RemoteHandler(Handler):
+    """The LAN-facing handler: a mobile page, and the API behind a device token."""
+
+    def _device(self) -> dict | None:
+        header = self.headers.get("Authorization") or ""
+        token = header[7:].strip() if header.lower().startswith("bearer ") else ""
+        return self.service.remote.check(token)
+
+    def do_GET(self) -> None:
+        path = urlparse(self.path).path
+        if not path.startswith("/api/"):
+            name = "mobile.html" if path in {"", "/"} else unquote(path.lstrip("/"))
+            if name not in REMOTE_STATIC:
+                self._error(404, "not found")
+                return
+            self._static("/" + name)
+            return
+        if not any(re.fullmatch(pattern, path) for pattern in REMOTE_GET):
+            self._error(403, "not available from the phone")
+            return
+        if self._device() is None:
+            self._error(401, "pair this device first")
+            return
+        super().do_GET()
+
+    def _write(self, method: str) -> None:
+        path = urlparse(self.path).path
+        if method == "POST" and path == "/api/pair":
+            try:
+                data = self._body()
+                result = self.service.remote.pair(str(data.get("code") or ""), str(data.get("name") or ""))
+            except ValueError as exc:
+                self._error(403 if "code" in str(exc) else 400, str(exc))
+                return
+            self._json(result)
+            return
+        if not any(m == method and re.fullmatch(p, path) for m, p in REMOTE_WRITE):
+            self._error(403, "not available from the phone")
+            return
+        if self._device() is None:
+            self._error(401, "pair this device first")
+            return
+        super()._write(method)
+
+
+class RemoteListener:
+    """Start and stop the phone's listener without touching the main one."""
+
+    def __init__(self, service: Service, quiet: bool = True):
+        self.service = service
+        self.quiet = quiet
+        self.httpd: ThreadingHTTPServer | None = None
+        self.thread: threading.Thread | None = None
+        self.error = ""
+
+    @property
+    def running(self) -> bool:
+        return self.httpd is not None
+
+    def start(self) -> bool:
+        if self.httpd is not None:
+            return True
+        cfg = self.service.cfg.remote
+        try:
+            httpd = ThreadingHTTPServer((cfg.host, cfg.port), RemoteHandler)
+        except OSError as exc:
+            self.error = f"could not listen on {cfg.host}:{cfg.port}: {exc}"
+            return False
+        httpd.daemon_threads = True
+        httpd.quiet = self.quiet  # type: ignore[attr-defined]
+        RemoteHandler.service = self.service
+        self.httpd = httpd
+        self.error = ""
+        self.thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.3}, daemon=True)
+        self.thread.start()
+        return True
+
+    def stop(self) -> None:
+        httpd, self.httpd = self.httpd, None
+        if httpd is not None:
+            httpd.shutdown()
+            httpd.server_close()
+
+
 def serve(cfg: Config, host: str = "127.0.0.1", port: int = 8777, quiet: bool = False) -> int:
     service = Service(cfg)
     Handler.service = service
     httpd = Server((host, port), service, quiet=quiet)
+    service.remote_listener = RemoteListener(service, quiet=quiet)
+    if cfg.remote.enabled:
+        if service.remote_listener.start():
+            print(f"phone app: listening on {cfg.remote.host}:{cfg.remote.port} (paired devices only)")
+        else:
+            print(f"phone app: {service.remote_listener.error}")
     actual_port = httpd.server_address[1]
     print(f"{cfg.identity.name} is listening on http://{host}:{actual_port}")
     stats = service.store.stats()
@@ -1373,6 +1535,7 @@ def serve(cfg: Config, host: str = "127.0.0.1", port: int = 8777, quiet: bool = 
     except KeyboardInterrupt:
         print("\nstopping...")
     finally:
+        service.remote_listener.stop()
         httpd.server_close()
         service.shutdown()
     return 0

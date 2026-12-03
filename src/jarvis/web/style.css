@@ -909,14 +909,14 @@ button, textarea, input { font: inherit; color: inherit; }
 
 .sheet-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
   padding: 12px 16px 0;
   border-bottom: 1px solid var(--line-soft);
 }
 
-.sheet-tabs { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.sheet-tabs { display: flex; flex-wrap: wrap; gap: 0 2px; min-width: 0; }
 .sheet-tabs::-webkit-scrollbar { display: none; }
 
 .sheet-tab {
@@ -927,7 +927,7 @@ button, textarea, input { font: inherit; color: inherit; }
   font-family: var(--mono);
   font-size: 11px;
   letter-spacing: 0.04em;
-  padding: 8px 7px 10px;
+  padding: 8px 5px 10px;
   flex: none;
   cursor: pointer;
 }
@@ -1656,3 +1656,15 @@ button, textarea, input { font: inherit; color: inherit; }
 .import-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .import-name { font-size: 13px; color: var(--text); }
 .import-row .mono { font-family: var(--mono); overflow-wrap: anywhere; }
+
+/* -- phone pane ------------------------------------------------------- */
+
+.phone-addr { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 4px 0; }
+.phone-addr .mono { font-family: var(--mono); font-size: 13px; color: var(--text); user-select: all; }
+.phone-code {
+  font-family: var(--mono);
+  font-size: 34px;
+  letter-spacing: 0.25em;
+  color: var(--amber);
+  padding: 8px 0 2px;
+}

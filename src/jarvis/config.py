@@ -213,6 +213,16 @@ class ServerConfig:
 
 
 @dataclass(frozen=True)
+class RemoteConfig:
+    """The phone app's door. Off until you turn it on; every call needs a paired token."""
+
+    enabled: bool = False
+    host: str = "0.0.0.0"  # every interface: LAN, Tailscale. Pairing is the lock
+    port: int = 8778
+    state: Path = Path("data/remote.json")  # paired devices (hashed tokens)
+
+
+@dataclass(frozen=True)
 class FeedbackConfig:
     directory: Path
     webhook: str = ""  # optional POST target; empty keeps feedback on disk
@@ -248,6 +258,7 @@ class Config:
     default_provider: str = ""
     diagnostics: DiagnosticsConfig = field(default_factory=DiagnosticsConfig)
     mcp: tuple = ()  # McpServerConfig rows from [mcp.<name>] tables
+    remote: RemoteConfig = field(default_factory=RemoteConfig)
 
     @property
     def api_key(self) -> str:
@@ -273,6 +284,11 @@ def _policy(value: object, default: str = "ask") -> str:
         return default
     text = str(value).strip().lower()
     return text if text in {"ask", "allow", "block"} else "ask"
+
+
+def _under(root: Path, value: object) -> Path:
+    path = Path(str(value))
+    return path if path.is_absolute() else root / path
 
 
 def _provider_kind(table: dict) -> str:
@@ -327,6 +343,7 @@ def load_config(path: Path | None = None) -> Config:
         journal_dir = root / journal_dir
 
     server = raw.get("server", {})
+    remote_cfg = raw.get("remote", {})
     sessions_path = Path(server.get("sessions", "data/sessions.db"))
     if not sessions_path.is_absolute():
         sessions_path = root / sessions_path
@@ -511,4 +528,10 @@ def load_config(path: Path | None = None) -> Config:
             commands={str(k): str(v) for k, v in (diag_cfg.get("commands") or {}).items()},
         ),
         mcp=tuple(parse_servers(raw.get("mcp", {}))),
+        remote=RemoteConfig(
+            enabled=bool(remote_cfg.get("enabled", False)),
+            host=str(remote_cfg.get("host", "0.0.0.0")),
+            port=int(remote_cfg.get("port", 8778)),
+            state=_under(root, remote_cfg.get("state", "data/remote.json")),
+        ),
     )

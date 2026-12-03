@@ -13,3 +13,7 @@ User.md
 User.md.bak
 data/feedback/*.json
 .beta-build
+
+# Android build output (the APK ships as a release download)
+build/
+dist/
