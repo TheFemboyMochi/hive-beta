@@ -1,0 +1,11 @@
+name = "Vex"
+short = "vex"
+description = "precise, professional work"
+prompt = "vex.md"
+aliases = ["vex", "vix"]
+
+[palette]
+accent = "#93bccb"
+core = "#d8f6ff"
+ring = "#3fa9d6"
+spark = "#effcff"

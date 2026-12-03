@@ -1,0 +1,11 @@
+name = "H.I.V.E."
+short = "hive"
+description = "neutral default"
+prompt = "hive.md"
+aliases = ["jarvis"]
+
+[palette]
+accent = "#f0b172"
+core = "#ffe2b0"
+ring = "#e8913f"
+spark = "#fff4dc"

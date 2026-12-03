@@ -1,0 +1,15 @@
+# Words the spell-fixer must never "correct".
+# One term per line, case-insensitive. Add every name, game, show and tool you type.
+# The voice layer loads this file into the dictionary, so a proper name survives
+# autocorrect even when it is one letter away from a common English word.
+
+Quorra
+Nebula Drift
+VRChat
+Blender
+Blockbench
+Godot
+Obsidian
+
+# Replace these with the names you actually say. Capitalisation here is the one
+# the assistant tends to type back.

@@ -1,0 +1,26 @@
+[project]
+name = "jarvis"
+version = "0.7.0"
+description = "A personal voice assistant. M0: text loop, one tool, router."
+requires-python = ">=3.12"
+dependencies = [
+    "pyspellchecker>=0.8",
+    "ddgs>=9",
+]
+
+[project.optional-dependencies]
+# Claude as a provider (the "claude" persona, anthropic/claude-* models).
+claude = ["anthropic>=2"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+jarvis = ["prompts/*.md", "web/*"]

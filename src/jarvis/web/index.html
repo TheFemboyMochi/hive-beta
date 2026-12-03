@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Hive</title>
+<link rel="stylesheet" href="/style.css">
+<link rel="icon" type="image/svg+xml" href="/icon.svg">
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="rail" id="rail">
+    <div class="rail-head">
+      <div class="mark"><img src="/icon.svg" alt="" width="26" height="26">HIVE</div>
+      <button class="ghost" id="open-settings" title="Settings">
+        <span class="sliders" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span class="sr">Settings</span>
+      </button>
+      <button class="ghost" id="new-session" title="New session">+</button>
+    </div>
+    <div class="rail-list" id="session-list" role="list"></div>
+    <div class="rail-foot">
+      <button class="rail-feedback" id="open-feedback" type="button">send feedback</button>
+      <span id="model-name">-</span>
+      <span id="disk-stats">-</span>
+    </div>
+  </aside>
+
+  <main class="stage">
+    <header class="stage-head">
+      <button class="ghost narrow" id="toggle-rail" title="Sessions">☰</button>
+      <button class="orb-btn" id="orb-mini" type="button" title="Presence view (Ctrl+.)">
+        <canvas width="60" height="60" aria-hidden="true"></canvas>
+        <span class="sr">Open the presence view</span>
+      </button>
+      <div class="titles">
+        <h1 id="session-title">New session</h1>
+        <div class="sub" id="session-sub">-</div>
+      </div>
+      <div class="personas" id="persona-bar" role="radiogroup" aria-label="Persona"></div>
+    </header>
+
+    <section class="thread" id="thread" aria-live="polite"></section>
+
+    <div class="composer">
+      <div class="status" id="status" aria-live="polite"></div>
+      <div class="live" id="live" hidden></div>
+      <button type="button" class="todo-strip" id="todo-strip" hidden title="Open the todo list"></button>
+      <div class="composer-bar">
+        <div class="modes" id="modes" role="radiogroup" aria-label="Mode">
+          <button type="button" data-mode="chat" role="radio" aria-checked="false" title="Read files, change nothing">Chat</button>
+          <button type="button" data-mode="write" role="radio" aria-checked="false" title="Read and write files, no shell">Write</button>
+          <button type="button" data-mode="code" role="radio" aria-checked="true" title="Files and shell, each write behind the gate">Code</button>
+        </div>
+        <div class="model-pick" id="model-pick">
+          <button type="button" class="model-btn" id="model-btn" aria-haspopup="listbox" aria-expanded="false" title="Which model answers in this session">
+            <span class="model-label" id="model-label">auto</span><span class="caret" aria-hidden="true">▾</span>
+          </button>
+          <div class="model-menu" id="model-menu" hidden>
+            <input class="model-filter" id="model-filter" placeholder="filter models" autocomplete="off" spellcheck="false" aria-label="Filter models">
+            <div class="model-list" id="model-list" role="listbox" aria-label="Models"></div>
+          </div>
+        </div>
+      </div>
+      <div class="input-row">
+        <button id="mic" title="Speak instead of typing" aria-pressed="false">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+            <rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+        </button>
+        <textarea id="input" rows="1" placeholder="Say something. @name switches voice." autocomplete="off" spellcheck="false"></textarea>
+        <button id="send" title="Send (Enter)">Send</button>
+      </div>
+      <div class="hint">
+        <span>Enter sends, Shift+Enter breaks the line.</span>
+        <span id="hint-persona">HIVE is listening</span>
+      </div>
+    </div>
+  </main>
+
+  <aside class="panel" id="panel">
+    <div class="panel-tabs" role="tablist">
+      <button class="tab" data-tab="work">Work</button>
+      <button class="tab on" data-tab="facts">Memory</button>
+      <button class="tab" data-tab="diary">Diary</button>
+      <button class="tab" data-tab="info">Info</button>
+    </div>
+    <div class="panel-body" id="panel-body"></div>
+  </aside>
+</div>
+
+<div class="scrim" id="scrim" hidden></div>
+<section class="sheet" id="sheet" hidden aria-label="Settings">
+  <header class="sheet-head">
+    <div class="sheet-tabs" role="tablist">
+      <button class="sheet-tab on" data-pane="personas">Personas</button>
+      <button class="sheet-tab" data-pane="models">Models</button>
+      <button class="sheet-tab" data-pane="profile">Profile</button>
+      <button class="sheet-tab" data-pane="safety">Safety</button>
+      <button class="sheet-tab" data-pane="voice">Voice</button>
+      <button class="sheet-tab" data-pane="import">Import</button>
+      <button class="sheet-tab" data-pane="feedback">Feedback</button>
+    </div>
+    <button class="ghost" id="close-settings" title="Close (Esc)">close</button>
+  </header>
+  <div class="sheet-body" id="sheet-body"></div>
+</section>
+<section class="presence" id="presence" hidden aria-label="Presence">
+  <canvas class="presence-orb" aria-hidden="true"></canvas>
+  <div class="presence-name" id="presence-name">H.I.V.E.</div>
+  <div class="presence-status" id="presence-status" aria-live="polite">standing by</div>
+  <div class="presence-acts">
+    <button type="button" class="presence-mic" id="presence-mic">speak</button>
+    <button type="button" class="ghost" id="presence-close">back to chat</button>
+  </div>
+</section>
+<script src="/orb.js"></script>
+<script src="/md.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

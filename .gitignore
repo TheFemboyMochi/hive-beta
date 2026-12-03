@@ -1,0 +1,15 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+data/logs/*.jsonl
+data/*.db
+data/voice/profile.json
+data/journal/days/
+data/journal/weeks/
+data/*.db-*
+User.md
+User.md.bak
+data/feedback/*.json
+.beta-build

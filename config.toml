@@ -1,0 +1,152 @@
+# One config file. Secrets live in .env.
+# H.I.V.E. = Hybrid Intelligent Virtual Entities.
+# The assistant's name is a field, not a hard-coded string.
+
+[identity]
+name = "H.I.V.E."
+short = "hive"          # REPL handle and future wake-word hint
+user = "the user"       # what the prompts call you; edit it or leave the default
+
+[brain]
+base_url = "https://api.runcomputer.cloud/v1"
+api_key_env = "RUNCOMPUTER_API_KEY"
+timeout_s = 90
+max_tool_rounds = 4
+max_tool_calls = 3        # each extra tool call is another round trip
+temperature = 0.4
+history_messages = 12     # system + last 12 messages; keeps prefill from growing forever
+history_batch = 8         # old turns leave in batches, each batch folded into a summary
+warm_connection = true    # open the TLS socket at startup, not on your first question
+inject_clock = true       # put the current time in the prompt so clock answers take one call
+prefetch_search = true    # search once before the first call when the name is unknown
+attempts = 3              # 503s from this provider pass; retry instead of dying on the first
+backoff_s = 2.0           # 2s, then 4s. A third failure surfaces the real error
+max_output_tokens = 1024  # enough for long code answers; warns if the model still hits it
+# Code mode is agentic and gets its own budget (defaults shown):
+# code_tool_rounds = 24
+# code_tool_calls = 40
+# agent_tool_rounds = 16   # per subagent
+# agent_tool_calls = 30
+# context_tokens = 48000   # prune old tool output at 70%, fold history at 75%
+# code_output_tokens = 8192  # reasoning models think before answering; 1024 cut coding replies off
+
+# Three roles, one adapter. Swap a string to change a brain.
+[models]
+reasoner = "deepseek-v4.1-flash-1017"
+router = "deepseek-v4.1-flash-1017"   # cheap, fast classifier
+coder = ""                            # empty falls back to the reasoner
+subagent = ""                         # empty falls back to the reasoner
+
+[personas]
+dir = "personas"        # one toml + one markdown prompt per personality
+default = "hive"        # the neutral face; the model or an @name can switch
+auto = true             # no @name? let the model pick from the message
+
+[memory]
+path = "data/memory.db"   # gitignored; facts survive restarts here
+budget_tokens = 2500      # hard cap on the memory block in the prompt
+summaries = true          # ask the model for a session summary on exit
+
+[router]
+enabled = true
+# heuristic: never call a model to classify. Costs nothing, saves a full round trip.
+# auto:      heuristics first, then a model call on ambiguous turns (+5-15s on those).
+# model:     always call the model classifier. heaviest.
+# off:       one reasoner, no routing.
+mode = "heuristic"
+
+[journal]
+dir = "data/journal"    # one text file per day, condensed into one file per week
+enabled = true          # summaries land here as well as in the facts table
+weekly = true           # condense finished weeks at startup
+weekly_limit = 2        # at most this many condense calls per startup
+
+[server]
+host = "127.0.0.1"      # loopback only. Nothing here is meant for the network
+port = 8777
+sessions = "data/sessions.db"  # the conversations the window reopens
+quiet = false           # true silences per-request logging
+
+[logging]
+turns = "data/logs/turns.jsonl"
+level = "INFO"
+store_text = false      # hashes and lengths by default; true keeps full sentences
+retention_days = 30     # rotated log files older than this are deleted at startup
+max_bytes = 5000000     # rotate at 5 MB instead of growing one file forever
+
+[ui]
+typewriter = true       # reveal replies quickly instead of dumping them whole
+typewriter_cps = 140    # letters per second. 140 reads as typing, 500 looks instant
+spinner = true          # animated dots while waiting on the model
+
+[voice]
+device = "default"      # PipeWire/PulseAudio default source
+stt_model = "base.en"   # base.en ~0.4s per utterance; small.en is slower, not better here
+stt_threads = 4         # CPU only, so the GPU stays free
+max_seconds = 45        # hard recording cap
+silence_floor = 300     # below this peak counts as "I didn't hear anything"
+auto_stop = true        # stop on a run of silence instead of a second Enter
+stop_silence_s = 1.2    # how long you have to be quiet before it stops on its own
+no_speech_s = 12        # give up after this long with no voice (0 waits for max_seconds)
+ack = true              # short blip the moment you stop talking, not speech
+warm = true             # load the ear at startup instead of on your first question
+profile = "data/voice/profile.json"  # learned vocabulary + corrections
+learn = true            # count the words you say to bias whisper toward your voice
+
+[tools]
+# Where file.read, file.write and shell.run are allowed to touch. A real
+# boundary: any path that resolves outside these roots is refused.
+roots = ["~"]
+# chat: read only. write: files, no shell. code: everything, behind the gate.
+mode = "code"
+# Where new sessions start. Empty means the first root. ./hive and --dir
+# override it with the directory you launched from.
+# workdir = "~/code"
+snapshots = "data/snapshots.db"   # file states for revert and /undo
+
+[safety]
+# What the permission gate asks about. ask = stop and wait, allow = just do it,
+# block = refuse. Reads (file.read, file.list, file.search, web.*) never ask.
+file_writes = "ask"
+shell = "ask"
+memory_writes = "allow"
+mcp = "ask"              # MCP tools that are not marked read-only
+# Reaching out (these are reads, so they default to allow):
+# web = "allow"             # web.search, web.fetch
+# subagents = "allow"       # agent.task
+# persona_switch = "allow"  # the model handing the turn to another persona
+# Extra checks that can only make a call stricter:
+# dangerous_commands = "ask"  # rm -rf, sudo, git push --force, curl | sh... asked one by one
+# outside_workdir = "ask"     # file writes outside the session's working directory
+# shell_allow = ["git status*", "pytest*"]  # never ask (every part of a chain must match)
+# shell_deny = ["npm publish*"]             # always refuse
+# protected_paths = ["~/Documents/taxes"]   # never written; Hive's config.toml always is
+
+[diagnostics]
+# After every file write, check the file with what is installed and hand the
+# problems back to the model. Override or add a checker per extension:
+enabled = true
+# [diagnostics.commands]
+# ".ts" = "npx --no-install tsc --noEmit --pretty false {file}"
+# ".py" = "ruff check --output-format concise {file}"
+
+# MCP servers, one table each. Tools appear as mcp.<name>.<tool>.
+# [mcp.github]
+# command = ["npx", "-y", "@modelcontextprotocol/server-github"]
+# env = { GITHUB_PERSONAL_ACCESS_TOKEN = "$GITHUB_TOKEN" }   # $NAME reads .env
+# timeout_s = 60
+
+[feedback]
+# Where the feedback button writes. One JSON file per note, so nothing is lost
+# if the network is down. Put a webhook URL here and every note is also POSTed
+# there, which is how a note from someone else's PC reaches the maintainer.
+#
+#   Discord: https://discord.com/api/webhooks/...  (posts as a readable message)
+#   ntfy:    https://ntfy.sh/your-random-topic     (pushes to a phone)
+#   other:   any URL, posted the raw JSON note
+#
+# format is picked from the URL; set it by hand for a self-hosted ntfy or a
+# Worker that wants the raw object.
+dir = "data/feedback"
+webhook = ""
+format = "auto"          # auto, json, discord, ntfy

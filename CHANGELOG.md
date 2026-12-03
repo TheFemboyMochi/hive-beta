@@ -1,0 +1,96 @@
+# Changelog
+
+## 0.7.0
+
+- Claude joins Hive: a built-in `anthropic` provider using Anthropic's official SDK (`pip install anthropic`), and a "claude" persona that always answers on `claude-opus-5-5`. Any `claude-*` model can be picked in the model menu. Needs ANTHROPIC_API_KEY or `ant auth login`.
+- Personas can pin a model with `model = "provider/name"` in their toml.
+
+- Pick a model per session from the composer (or `/model` in the terminal); "auto" keeps the router.
+- Safety: presets, gates for web, subagents and persona hand-offs, risky-command and outside-the-project checks, shell allow/deny patterns, and protected paths. Hive's own config.toml can never be written by a tool.
+- Fixed: running the tests reset the real config's safety settings to "ask".
+- Bigger orb in the chat header.
+
+Code mode grew into an OpenCode-style coding agent.
+
+- **Per-session working directory**, shown and editable in the header, `/cd` in
+  the terminal, `--dir` on the command line, and passed by `./hive` from the
+  directory it was launched in.
+- **AGENTS.md / CLAUDE.md** from the working directory and its parents, plus
+  `~/.config/hive/AGENTS.md`, join the system prompt. `/init` writes one.
+- **Revert and `/undo` restore files.** File tools snapshot before writing;
+  reverting a turn puts files back and deletes ones it created. The Work tab
+  shows changed files with diffs.
+- **New tools:** `file.glob`, `file.multi_edit`, `todo.write`/`todo.read`,
+  `agent.task` (explore and general subagents). `file.search` gained context,
+  case-insensitive and files-only options.
+- **Diagnostics** after every write, from the checkers already installed.
+- **Code mode budgets** of 24 rounds / 40 tool calls, separate from chat.
+- **Context management:** old tool output is pruned inside long turns,
+  finished tool traffic is dropped between turns, and history folds early by
+  token estimate. `/compact` forces it.
+- **Custom slash commands** from markdown, including OpenCode's and Claude
+  Code's project command folders. Built in: `/init`, `/review`.
+- **MCP client** for stdio servers configured as `[mcp.<name>]`, gated under
+  the new `[safety] mcp` setting.
+- **The Hive core:** an animated orb (particle globe, orbiting ribbons, HUD
+  rings, a band of hex cells) in the header, on an empty session, and full
+  screen in the presence view (click the orb, or Ctrl+.). It breathes when idle,
+  spins up while working, ripples while listening and flares on a reply.
+- **Persona palettes:** each persona has `[palette]` accent/core/ring/spark
+  colours. The whole window and the orb repaint when the persona changes, and
+  the persona editor has colour pickers with a live orb preview.
+- **Replies render as markdown:** headings, lists, task lists, tables, quotes,
+  links and code blocks with a copy button. The work block sits above the
+  answer with friendly verbs ("edited", "ran") and a step count.
+- **Fixed: coding turns ending in "Ran 8 commands, 1 call failed."** The
+  reasoning model spent its 1024 output tokens thinking and never wrote an
+  answer. Code mode now gets `code_output_tokens` (8192), and a turn that did
+  work but ended silent or cut off gets one tool-free closing call asking for
+  a proper report: outcome, files changed, how to run, checks, what is left.
+- **Fixed: autocorrect rewrote file names** (`calc.py` to `call.py`,
+  `config.toml` to `config.tool`). Code-shaped text (inline code, file names,
+  paths, flags, snake_case) is now left alone.
+
+## 0.6.0
+
+The window grew a memory of what it did, and the profile became editable.
+
+- **Turn actions:** copy, edit back into the composer, retry the newest reply,
+  and revert any turn (delete it and everything after it). Revert asks first and
+  never touches files on disk.
+- **Thinking:** provider `reasoning_content` is saved on the message and shown as
+  a closed expander under the reply, live and after reopening.
+- **Live trail:** a running turn has a clickable status that opens the steps and
+  every tool call with its first argument.
+- **Work summary:** coding turns get a closed `worked` block built from the tool
+  records (files changed, commands run, sources checked, failures), stored with
+  the message.
+- **Safety pane:** `[safety]` turns asking on or off per group (file writes,
+  shell, memory writes), with `block` as the third choice.
+- **Profile boxes:** `User.md` is edited as fields (name, nickname, pronouns,
+  likes, dislikes, hyperfixations, projects, how to answer, notes), saved as
+  `## Heading` sections, with a `.bak` before every overwrite.
+- **Feedback:** a rail button and a Feedback tab write a note to
+  `data/feedback/*.json` first, then POST it to `[feedback] webhook` if set.
+- **Leaked tool markup is recovered:** a provider that prints its tool template
+  into the reply text no longer shows XML; the call is parsed and dispatched, and
+  the markup is scrubbed from every reply path. Fullwidth lookalikes (U+FF5C
+  pipes, fullwidth brackets and quotes) are folded first, because the provider
+  does not always emit ASCII.
+- **Wordmark tagline:** "Hybrid. Intelligent. Virtual. Entities." sits under the
+  HIVE glyph on an empty session.
+- **Feedback delivery:** requests carry a `Hive/<version>` user agent, because
+  Cloudflare rejects the default Python one with a misleading 403. Forwarded
+  notes no longer carry the session/persona/mode line, which stays in the JSON
+  on disk.
+- **Feedback queue:** notes record whether they were forwarded, and
+  `resend unsent notes` retries the ones that were not. Discord, ntfy and plain
+  JSON endpoints are formatted for automatically.
+- **Work summary wording:** local reads say "looked at 3 files" and only web
+  calls say "checked N sources", so a coding turn does not claim it read the web.
+- **Automatic persona picking:** `[personas] auto` lets the router model choose a
+  voice for an unaddressed message, and keeps the current one on any failure.
+- **Modes** are per session (Chat, Write, Code); tools are filtered by mode and
+  the dispatcher refuses anything hidden.
+- **Version:** one string, `0.6.0`, in the package, `/api/state`, the server
+  header and every feedback note.

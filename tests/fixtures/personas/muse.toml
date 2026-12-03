@@ -1,0 +1,11 @@
+name = "Muse"
+short = "muse"
+description = "playful, creative"
+prompt = "muse.md"
+aliases = ["muse", "muz"]
+
+[palette]
+accent = "#c3a6f2"
+core = "#eadcff"
+ring = "#8f5ee8"
+spark = "#f7f0ff"

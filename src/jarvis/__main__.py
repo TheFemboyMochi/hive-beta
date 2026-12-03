@@ -1,0 +1,74 @@
+"""python -m jarvis"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+
+from . import __version__
+from .config import load_config
+from .loop import run_text
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="jarvis", description="Personal assistant: terminal, voice, or web"
+    )
+    parser.add_argument(
+        "mode",
+        nargs="?",
+        choices=["run", "serve", "window"],
+        default="run",
+        help="run the terminal (default), serve in a browser, or open the app window",
+    )
+    parser.add_argument("--text", action="store_true", help="text only (default)")
+    parser.add_argument(
+        "--voice",
+        action="store_true",
+        help="voice first: Enter records, Enter again stops",
+    )
+    parser.add_argument("--host", default=None, help="bind address for the service")
+    parser.add_argument("--port", type=int, default=None, help="port for the service")
+    parser.add_argument("--quiet", action="store_true", help="no request logging")
+    parser.add_argument(
+        "--dir",
+        default=None,
+        help="working directory for new sessions (default: [tools] workdir or the first root)",
+    )
+    parser.add_argument("--version", action="version", version=f"jarvis {__version__}")
+    args = parser.parse_args(argv)
+
+    cfg = load_config()
+    if args.dir:
+        from dataclasses import replace
+        from pathlib import Path
+
+        workdir = Path(args.dir).expanduser().resolve()
+        roots = [Path(root).resolve() for root in cfg.tools.roots]
+        if workdir.is_dir() and any(workdir == r or r in workdir.parents for r in roots):
+            cfg = replace(cfg, tools=replace(cfg.tools, workdir=workdir))
+        else:
+            print(f"--dir {workdir} is not a directory inside the allowed roots; ignored")
+    if args.mode == "window":
+        from .window import run_window
+
+        return run_window(
+            cfg,
+            host=args.host or cfg.server.host,
+            port=args.port or cfg.server.port,
+            quiet=args.quiet or cfg.server.quiet,
+        )
+    if args.mode == "serve":
+        from .server import serve
+
+        return serve(
+            cfg,
+            host=args.host or cfg.server.host,
+            port=args.port or cfg.server.port,
+            quiet=args.quiet or cfg.server.quiet,
+        )
+    return run_text(cfg, voice_mode=args.voice)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

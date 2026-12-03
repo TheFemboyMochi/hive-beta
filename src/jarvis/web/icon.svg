@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Hive">
+  <defs>
+    <linearGradient id="comb" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f8cd93"/>
+      <stop offset="0.55" stop-color="#f0b172"/>
+      <stop offset="1" stop-color="#cf9156"/>
+    </linearGradient>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1a1713"/>
+      <stop offset="1" stop-color="#0e0c0a"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="244" height="244" rx="58" fill="url(#plate)" stroke="#2a2520" stroke-width="3"/>
+  <g fill="url(#comb)">
+    <path d="M89.9 51.0 L51.8 73.0 L51.8 117.0 L89.9 139.0 L128.0 117.0 L128.0 73.0 Z"/>
+    <path d="M166.1 51.0 L128.0 73.0 L128.0 117.0 L166.1 139.0 L204.2 117.0 L204.2 73.0 Z"/>
+    <path d="M128.0 117.0 L89.9 139.0 L89.9 183.0 L128.0 205.0 L166.1 183.0 L166.1 139.0 Z"/>
+  </g>
+  <g fill="none" stroke="#0c0b0a" stroke-width="15" stroke-linejoin="round">
+    <path d="M89.9 51.0 L51.8 73.0 L51.8 117.0 L89.9 139.0 L128.0 117.0 L128.0 73.0 Z"/>
+    <path d="M166.1 51.0 L128.0 73.0 L128.0 117.0 L166.1 139.0 L204.2 117.0 L204.2 73.0 Z"/>
+    <path d="M128.0 117.0 L89.9 139.0 L89.9 183.0 L128.0 205.0 L166.1 183.0 L166.1 139.0 Z"/>
+  </g>
+</svg>
