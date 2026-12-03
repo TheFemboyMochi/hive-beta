@@ -18,14 +18,17 @@ packages still win because they come first on sys.path.
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
+import webbrowser
 from urllib.request import urlopen
 
 from .config import Config
-from .server import Server, Service
+from .server import RemoteListener, Server, Service
 
 WEB_ROOT = Path(__file__).with_name("web")
 SHUTDOWN_BUDGET_S = 12.0
@@ -65,8 +68,56 @@ def _wait_for(url: str, name: str, timeout: float = 5.0) -> bool:
     return False
 
 
+def _app_browser() -> str | None:
+    """A Chromium-family browser that can open a page as its own app window."""
+    names = ["msedge", "chrome", "google-chrome", "chromium", "chromium-browser", "brave"]
+    for name in names:
+        found = shutil.which(name)
+        if found:
+            return found
+    if os.name == "nt":
+        for base in filter(None, (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"), os.environ.get("LOCALAPPDATA"))):
+            for rel in (r"Microsoft\Edge\Application\msedge.exe", r"Google\Chrome\Application\chrome.exe"):
+                path = Path(base) / rel
+                if path.is_file():
+                    return str(path)
+    return None
+
+
+def open_app_window(url: str) -> None:
+    browser = _app_browser()
+    if browser:
+        try:
+            subprocess.Popen([browser, f"--app={url}", "--window-size=1200,840"])
+            return
+        except OSError:
+            pass
+    webbrowser.open(url)
+
+
+def run_browser_app(cfg: Config, host: str = "127.0.0.1", port: int = 8777, quiet: bool = False) -> int:
+    """No GTK (Windows, macOS, a bare Linux): the server plus an app-style browser window."""
+    from .server import serve
+
+    base = f"http://{host}:{port}"
+    if _answering(base, cfg.identity.name):
+        open_app_window(base)  # one server per machine: just another window
+        return 0
+
+    def opener() -> None:
+        if _wait_for(base, cfg.identity.name, timeout=60):
+            open_app_window(base)
+
+    threading.Thread(target=opener, daemon=True).start()
+    print(f"{cfg.identity.name} opens in a browser window. Keep this window open: closing it stops {cfg.identity.name}.")
+    return serve(cfg, host=host, port=port, quiet=quiet)
+
+
 def run_window(cfg: Config, host: str = "127.0.0.1", port: int = 8777, quiet: bool = False) -> int:
-    Gdk, GLib, Gtk, WebKit2 = _gtk()
+    try:
+        Gdk, GLib, Gtk, WebKit2 = _gtk()
+    except (ImportError, ValueError, OSError):
+        return run_browser_app(cfg, host, port, quiet)
 
     base = f"http://{host}:{port}"
     service: Service | None = None
@@ -76,6 +127,10 @@ def run_window(cfg: Config, host: str = "127.0.0.1", port: int = 8777, quiet: bo
     if not _answering(base, cfg.identity.name):
         service = Service(cfg)
         httpd = Server((host, port), service, quiet=quiet)
+        # The phone door belongs to whichever process owns the service.
+        service.remote_listener = RemoteListener(service, quiet=quiet)
+        if cfg.remote.enabled and not service.remote_listener.start():
+            print(f"phone app: {service.remote_listener.error}", file=sys.stderr)
         port = httpd.server_address[1]
         base = f"http://{host}:{port}"
         threading.Thread(
@@ -95,6 +150,8 @@ def run_window(cfg: Config, host: str = "127.0.0.1", port: int = 8777, quiet: bo
     def stop_service() -> None:
         if service is None:
             return
+        if service.remote_listener is not None:
+            service.remote_listener.stop()
         try:
             service.shutdown()  # one exit summary per touched session
         finally:

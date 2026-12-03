@@ -1,5 +1,7 @@
 import tempfile
 import unittest
+
+from shellcheck import shell_works
 from pathlib import Path
 
 from jarvis.tools.files import build_file_skills
@@ -53,6 +55,19 @@ class FileToolsTest(unittest.TestCase):
         self.assertTrue(edited.ok)
         self.assertEqual(target.read_text(), "one\nthree\n")
 
+    def test_windows_line_endings_survive_edits(self):
+        target = self.root / "win.txt"
+        target.write_bytes(b"one\r\ntwo\r\nthree\r\n")
+        # The model writes \n; the file keeps \r\n, and nothing is doubled.
+        edited = self.call("file.replace", path=str(target), old="one\ntwo", new="uno\ndos")
+        self.assertTrue(edited.ok, edited.summary)
+        self.assertEqual(target.read_bytes(), b"uno\r\ndos\r\nthree\r\n")
+        self.call("file.write", path=str(target), content="fresh\nlines\n")
+        self.assertEqual(target.read_bytes(), b"fresh\r\nlines\r\n")
+        new = self.root / "unix.txt"
+        self.call("file.write", path=str(new), content="a\nb\n")
+        self.assertEqual(new.read_bytes(), b"a\nb\n")
+
     def test_append_keeps_existing_text(self):
         self.call("file.write", path=str(self.note), content="delta\n", append=True)
         self.assertIn("delta", self.note.read_text())
@@ -82,6 +97,7 @@ class FileToolsTest(unittest.TestCase):
         self.assertIn("hive", result.summary)
         self.assertEqual(result.data["exit"], 0)
 
+    @unittest.skipUnless(shell_works(), "this machine's shell does not run commands (Wine's PowerShell stub)")
     def test_shell_reports_a_failing_exit(self):
         result = self.call("shell.run", command="exit 3", cwd=str(self.root))
         self.assertFalse(result.ok)

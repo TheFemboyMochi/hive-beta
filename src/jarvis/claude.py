@@ -244,6 +244,21 @@ def _as_dict(block: Any) -> dict:
     return dict(block)
 
 
+def claude_signed_in() -> bool:
+    """True when `ant auth login` has left a sign-in on this machine.
+
+    Only checks that the profile's files exist; the tokens are never read.
+    """
+    import os
+    from pathlib import Path
+
+    base = os.environ.get("ANTHROPIC_CONFIG_DIR") or os.path.join(
+        os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config", "anthropic"
+    )
+    profile = os.environ.get("ANTHROPIC_PROFILE") or "default"
+    return (Path(base) / "credentials" / f"{profile}.json").is_file()
+
+
 class ClaudeBrain:
     """Same `chat()` and `close()` as `Brain`, backed by the official SDK."""
 

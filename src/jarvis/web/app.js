@@ -1752,11 +1752,13 @@ function renderModelsPane(body) {
       el(
         "span",
         "row-sub",
-        `${provider.base_url} · ${provider.has_key ? "key set" : "no key"}`
+        `${provider.base_url} · ${provider.signed_in ? (provider.kind === "claude-code" ? "uses your Claude Code login" : "signed in with ant") : provider.has_key ? "key set" : "no key"}`
       )
     );
     const badge = provider.default
       ? "default"
+      : provider.signed_in
+      ? "signed in"
       : provider.has_key
       ? provider.key_hint
       : "no key";

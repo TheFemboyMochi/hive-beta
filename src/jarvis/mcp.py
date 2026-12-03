@@ -22,6 +22,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import shutil
 import re
 import subprocess
 import threading
@@ -89,6 +90,16 @@ class McpError(RuntimeError):
     pass
 
 
+
+def resolve_command(argv: list[str]) -> list[str]:
+    """On Windows `npx`, `uvx` and friends are .cmd files that CreateProcess
+    will not find by bare name; look them up the way a shell would."""
+    if os.name == "nt" and argv and not os.path.dirname(argv[0]):
+        found = shutil.which(argv[0])
+        if found:
+            return [found, *argv[1:]]
+    return argv
+
 class McpClient:
     """One running server and its request/response bookkeeping."""
 
@@ -119,7 +130,7 @@ class McpClient:
     def start(self) -> None:
         try:
             self.proc = subprocess.Popen(
-                list(self.config.command),
+                resolve_command(list(self.config.command)),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,

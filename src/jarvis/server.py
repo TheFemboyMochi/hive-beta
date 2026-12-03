@@ -29,6 +29,8 @@ from . import modes
 from .brain import BrainError
 from . import __version__
 from .brains import BrainPool
+from .claude import claude_signed_in
+from .claude_code import find_claude
 from .chat import Conversation, Prepared, work_summary
 from .config import Config, load_config
 from .diagnostics import Diagnostics
@@ -726,13 +728,19 @@ class Service:
         providers = []
         for provider in cfg.providers.values():
             key = cfg.key_for(provider.name)
+            signed_in = not key and (
+                (provider.kind == "anthropic" and claude_signed_in())
+                or (provider.kind == "claude-code" and find_claude() is not None)
+            )
             providers.append(
                 {
                     "name": provider.name,
                     "label": provider.label or provider.name,
                     "base_url": provider.base_url,
                     "key_env": provider.key_env,
-                    "has_key": bool(key),
+                    "has_key": bool(key) or signed_in,
+                    "signed_in": signed_in,
+                    "kind": provider.kind,
                     "key_hint": f"...{key[-4:]}" if len(key) >= 8 else "",
                     "default": provider.name == cfg.default_provider,
                 }

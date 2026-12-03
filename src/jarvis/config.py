@@ -35,7 +35,8 @@ class ProviderConfig:
     """One endpoint. A key is looked up by env var name.
 
     kind "openai" speaks chat completions; kind "anthropic" speaks Claude's
-    Messages API through the official SDK (see claude.py).
+    Messages API through the official SDK (see claude.py); kind "claude-code"
+    runs the local Claude Code CLI on the user's subscription (claude_code.py).
     """
 
     name: str
@@ -293,7 +294,7 @@ def _under(root: Path, value: object) -> Path:
 
 def _provider_kind(table: dict) -> str:
     kind = str(table.get("kind") or "").strip().lower()
-    if kind in {"openai", "anthropic"}:
+    if kind in {"openai", "anthropic", "claude-code"}:
         return kind
     return "anthropic" if "api.anthropic.com" in str(table.get("base_url") or "") else "openai"
 
@@ -406,6 +407,15 @@ def load_config(path: Path | None = None) -> Config:
             key_env="ANTHROPIC_API_KEY",
             label="Anthropic (Claude)",
             kind="anthropic",
+        )
+    # Claude Code on a claude.ai subscription: no key, it uses Claude Code's own login.
+    if not any(p.kind == "claude-code" for p in providers.values()) and "claude-code" not in providers:
+        providers["claude-code"] = ProviderConfig(
+            name="claude-code",
+            base_url="local: the claude command",
+            key_env="",
+            label="Claude Code (subscription)",
+            kind="claude-code",
         )
 
     return Config(

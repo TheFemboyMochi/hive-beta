@@ -11,6 +11,7 @@ clip lives in RAM, gets transcribed, and is dropped.
 from __future__ import annotations
 
 import shutil
+import os
 import subprocess
 import threading
 import time
@@ -139,6 +140,8 @@ class Recorder:
                 stderr=subprocess.PIPE,
             )
         except OSError as exc:
+            if os.name == "nt":
+                raise CaptureError("voice input works on Linux only for now; type instead") from exc
             raise CaptureError(f"could not start {self.binary}: {exc}") from exc
         self._chunks = []
         self._started = time.perf_counter()

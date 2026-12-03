@@ -80,6 +80,17 @@ DANGEROUS = [
     (re.compile(r"\b(?:pacman\s+-R|apt(?:-get)?\s+(?:remove|purge)|dnf\s+remove|pip3?\s+uninstall|npm\s+uninstall\s+-g)\b"), "removes packages"),
     (re.compile(r"\bkill(?:all)?\s+-9\b|\bpkill\b"), "kills processes"),
     (re.compile(r"\bfind\b[^;&|]*\s-delete\b"), "find -delete"),
+    # Windows: PowerShell and cmd.exe spellings of the same risks.
+    (re.compile(r"\b(?:Remove-Item|ri|rm|del|erase|rmdir|rd)\b[^;&|]*\s-(?:Recurse|Force|r\b|fo\b)", re.I), "recursive or forced delete"),
+    (re.compile(r"\b(?:del|erase|rmdir|rd)\b[^;&|]*\s/[sSqQ]\b"), "recursive delete"),
+    (re.compile(r"\bformat(?:\.com)?\s+[a-zA-Z]:|\bdiskpart\b|\bClear-Disk\b|\bFormat-Volume\b", re.I), "wipes a disk"),
+    (re.compile(r"\bStart-Process\b[^;&|]*-Verb\s+RunAs\b|\brunas\b", re.I), "runs as administrator"),
+    (re.compile(r"\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod|curl|wget)\b[^;&]*\|\s*(?:iex|Invoke-Expression)\b", re.I), "pipes a download into a shell"),
+    (re.compile(r"\b(?:Stop-Computer|Restart-Computer)\b|\bshutdown(?:\.exe)?\s+/[srpf]\b", re.I), "power off or reboot"),
+    (re.compile(r"\bSet-ExecutionPolicy\b|\breg(?:\.exe)?\s+delete\b|\bRemove-ItemProperty\b[^;&|]*HK(?:LM|CU)", re.I), "changes system policy or the registry"),
+    (re.compile(r"\btaskkill\b[^;&|]*/[fF]\b|\bStop-Process\b[^;&|]*-Force\b", re.I), "kills processes"),
+    (re.compile(r"\b(?:Stop-Service|Set-Service)\b|\bsc(?:\.exe)?\s+(?:stop|delete|config)\b", re.I), "stops or changes a system service"),
+    (re.compile(r"\b(?:winget|choco|scoop)\s+uninstall\b", re.I), "removes packages"),
 ]
 _SPLIT = re.compile(r"\s*(?:&&|\|\||;|\||\n)\s*")
 

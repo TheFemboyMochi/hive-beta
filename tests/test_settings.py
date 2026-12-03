@@ -72,7 +72,8 @@ class TomlWriterTest(unittest.TestCase):
         self.assertIn("OTHER=1", text)
         self.assertIn("BETA_API_KEY=new-secret", text)
         self.assertNotIn("old", text)
-        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        if os.name != "nt":  # Windows has no POSIX mode bits
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
     def test_name_validation(self):
         self.assertTrue(valid_name("runcomputer"))
@@ -241,7 +242,7 @@ class SettingsRoutesTest(unittest.TestCase):
         self.assertEqual(raw["providers"]["beta"]["key_env"], "BETA_API_KEY")
         self.assertIn("BETA_API_KEY=beta-secret-9876", (self.root / ".env").read_text())
         view = self.get("/api/settings")
-        self.assertEqual({p["name"] for p in view["providers"]}, {"alpha", "beta", "anthropic"})
+        self.assertEqual({p["name"] for p in view["providers"]}, {"alpha", "beta", "anthropic", "claude-code"})
 
     def test_bad_provider_is_a_client_error(self):
         self.assert_client_error(

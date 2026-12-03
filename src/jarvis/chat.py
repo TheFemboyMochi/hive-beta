@@ -17,7 +17,7 @@ from datetime import datetime, timezone
 
 from pathlib import Path
 
-from . import modes
+from . import claude_code, modes
 from .brain import Brain, BrainError
 from .commands import expand as expand_command
 from .commands import load_commands, parse_invocation
@@ -858,6 +858,14 @@ class Conversation:
         route: Route = self.router.route(transcript, self.messages[:-1])
         self.messages[0]["content"] = self.system_content(transcript)
         started = time.perf_counter()
+        claude_turn = claude_code.TURN.set(
+            claude_code.TurnContext(
+                workdir=str(self.workspace.workdir),
+                mode=self.mode,
+                edits=self.guard.policy_for("file.write"),
+                shell=self.guard.policy_for("shell.run"),
+            )
+        )
         try:
             outcome = run_turn(
                 self.brain,
@@ -875,6 +883,7 @@ class Conversation:
             )
         finally:
             self.workspace.turn = None
+            claude_code.TURN.reset(claude_turn)
         total_ms = int((time.perf_counter() - started) * 1000)
         approvals = self.guard.drain()
         persona = self.hub.current.key

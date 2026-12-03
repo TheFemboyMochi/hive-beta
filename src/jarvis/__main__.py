@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 
 from . import __version__
@@ -10,7 +11,25 @@ from .config import load_config
 from .loop import run_text
 
 
+def _utf8_on_windows(argv: list[str] | None) -> int | None:
+    """Windows Pythons before 3.15 read and write files as cp1252 unless UTF-8
+    mode is on. Rather than risk mangled personas and memory, rerun in it."""
+    if os.name != "nt" or sys.flags.utf8_mode or os.environ.get("HIVE_NO_UTF8_RERUN"):
+        return None
+    import subprocess
+
+    env = dict(os.environ, PYTHONUTF8="1", HIVE_NO_UTF8_RERUN="1")
+    command = [sys.executable, "-X", "utf8", "-m", "jarvis", *(sys.argv[1:] if argv is None else argv)]
+    try:
+        return subprocess.call(command, env=env)
+    except KeyboardInterrupt:
+        return 130
+
+
 def main(argv: list[str] | None = None) -> int:
+    rerun = _utf8_on_windows(argv)
+    if rerun is not None:
+        return rerun
     parser = argparse.ArgumentParser(
         prog="jarvis", description="Personal assistant: terminal, voice, or web"
     )

@@ -1,3 +1,5 @@
+import importlib.util
+import os
 import io
 import sys
 import tempfile
@@ -42,6 +44,7 @@ class ClipTest(unittest.TestCase):
         self.assertFalse(make_clip(100, value=5000).is_silent(floor=300))
 
 
+@unittest.skipIf(os.name == "nt", "voice capture and the ack sound are Linux-only")
 class RecorderTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -93,6 +96,7 @@ class RecorderTest(unittest.TestCase):
         self.assertIn("no audio", str(caught.exception))
 
 
+@unittest.skipIf(os.name == "nt", "voice capture and the ack sound are Linux-only")
 class AutoStopTest(unittest.TestCase):
     """The recorder that stops when you stop talking, without a wake word."""
 
@@ -216,6 +220,7 @@ class LoadWavTest(unittest.TestCase):
         self.assertAlmostEqual(clip.seconds, 0.2, places=2)
 
 
+@unittest.skipIf(os.name == "nt", "voice capture and the ack sound are Linux-only")
 class AckTest(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -245,6 +250,7 @@ class AckTest(unittest.TestCase):
         self.assertFalse(ack.play())
 
 
+@unittest.skipUnless(importlib.util.find_spec("numpy"), "voice extras (numpy, faster-whisper) not installed")
 class TranscriberTest(unittest.TestCase):
     def test_model_is_not_loaded_until_asked(self):
         self.assertFalse(Transcriber().loaded)

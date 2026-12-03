@@ -330,6 +330,29 @@ def _build_list(ctx: _Context) -> Skill:
     )
 
 
+def _split_eol(text: str) -> tuple[str, bool]:
+    """Work on \\n text; remember whether the file was \\r\\n (Windows style)."""
+    return text.replace("\r\n", "\n"), "\r\n" in text
+
+
+def _write_text(path: Path, text: str, crlf: bool = False, mode: str = "w") -> None:
+    """Write exactly these characters. Text mode would turn every \\n into
+    \\r\\n on Windows, doubling the endings of a file read as bytes."""
+    text = text.replace("\r\n", "\n")
+    if crlf:
+        text = text.replace("\n", "\r\n")
+    with path.open(mode, encoding="utf-8", newline="") as handle:
+        handle.write(text)
+
+
+def _file_is_crlf(path: Path) -> bool:
+    try:
+        with path.open("rb") as handle:
+            return b"\r\n" in handle.read(65536)
+    except OSError:
+        return False
+
+
 def _python_search(root: Path, pattern: str, limit: int, ignore_case: bool = False) -> list[str]:
     try:
         regex = re.compile(pattern, re.IGNORECASE if ignore_case else 0)
@@ -390,7 +413,7 @@ def _build_search(ctx: _Context) -> Skill:
                 command += ["--", pattern, str(path)]
                 try:
                     done = subprocess.run(
-                        command, capture_output=True, text=True, timeout=15
+                        command, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15
                     )
                 except (OSError, subprocess.TimeoutExpired) as exc:
                     raise FileToolError(f"search failed: {exc}")
@@ -402,7 +425,8 @@ def _build_search(ctx: _Context) -> Skill:
             else:
                 hits = _python_search(path, pattern, limit, ignore_case)
                 if files_only:
-                    hits = list(dict.fromkeys(hit.split(":", 1)[0] for hit in hits))
+                    # "path:line:text", where a Windows path has its own colon (C:\\).
+                    hits = list(dict.fromkeys(re.match(r"(.*?):\d+:", hit).group(1) for hit in hits))
             if not hits:
                 return SkillResult(ok=True, summary=f"No matches for {pattern!r}.", data={"matches": 0})
             body = "\n".join(hits)
@@ -455,8 +479,7 @@ def _build_write(ctx: _Context) -> Skill:
             ctx.before_write(path)
             path.parent.mkdir(parents=True, exist_ok=True)
             mode = "a" if bool(args.get("append")) else "w"
-            with path.open(mode, encoding="utf-8") as handle:
-                handle.write(content)
+            _write_text(path, content, crlf=path.is_file() and _file_is_crlf(path), mode=mode)
             verb = "Appended" if mode == "a" else ("Created" if created else "Wrote")
             return ctx.after_write(
                 path,
@@ -496,11 +519,11 @@ def _build_replace(ctx: _Context) -> Skill:
             path = ctx.resolve(str(args.get("path") or ""), must_exist=True)
             if path.is_dir():
                 raise FileToolError(f"{path} is a directory")
-            old = str(args.get("old") or "")
-            new = str(args.get("new") or "")
+            old = str(args.get("old") or "").replace("\r\n", "\n")
+            new = str(args.get("new") or "").replace("\r\n", "\n")
             if not old:
                 raise FileToolError("old must not be empty")
-            body = _read(path)
+            body, crlf = _split_eol(_read(path))
             count = body.count(old)
             if count == 0:
                 raise FileToolError("the old text was not found; read the file again")
@@ -511,7 +534,7 @@ def _build_replace(ctx: _Context) -> Skill:
                 )
             updated = body.replace(old, new) if replace_all else body.replace(old, new, 1)
             ctx.before_write(path)
-            path.write_text(updated, encoding="utf-8")
+            _write_text(path, updated, crlf)
             return ctx.after_write(
                 path,
                 SkillResult(
@@ -565,7 +588,7 @@ def _build_glob(ctx: _Context) -> Skill:
                 try:
                     done = subprocess.run(
                         [rg, "--files", "--color", "never", "--glob", pattern, str(path)],
-                        capture_output=True, text=True, timeout=15,
+                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15,
                     )
                 except (OSError, subprocess.TimeoutExpired) as exc:
                     raise FileToolError(f"glob failed: {exc}")
@@ -630,7 +653,7 @@ def _build_multi_edit(ctx: _Context) -> Skill:
             edits = args.get("edits")
             if not isinstance(edits, list) or not edits:
                 raise FileToolError("edits must be a non-empty list of {old, new}")
-            body = _read(path)
+            body, crlf = _split_eol(_read(path))
             updated = body
             total = 0
             # All or nothing: every edit is checked against the text as the
@@ -638,8 +661,8 @@ def _build_multi_edit(ctx: _Context) -> Skill:
             for index, edit in enumerate(edits, 1):
                 if not isinstance(edit, dict):
                     raise FileToolError(f"edit {index} is not an object")
-                old = str(edit.get("old") or "")
-                new = str(edit.get("new") or "")
+                old = str(edit.get("old") or "").replace("\r\n", "\n")
+                new = str(edit.get("new") or "").replace("\r\n", "\n")
                 if not old:
                     raise FileToolError(f"edit {index}: old must not be empty")
                 count = updated.count(old)
@@ -657,7 +680,7 @@ def _build_multi_edit(ctx: _Context) -> Skill:
             if updated == body:
                 return SkillResult(ok=True, summary="The edits change nothing.", data={"path": str(path), "replacements": 0})
             ctx.before_write(path)
-            path.write_text(updated, encoding="utf-8")
+            _write_text(path, updated, crlf)
             return ctx.after_write(
                 path,
                 SkillResult(
@@ -710,6 +733,19 @@ def _cap(text: str) -> str:
     return f"{head}\n... [{hidden} chars hidden] ...\n{tail}"
 
 
+WINDOWS = os.name == "nt"
+# PowerShell on Windows: its ls, cat, rm and pipes are closer to what models
+# write than cmd.exe is. Output is forced to UTF-8 so non-ASCII text survives.
+PWSH_PREFIX = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; "
+
+
+def shell_argv(command: str) -> list[str]:
+    if WINDOWS:
+        shell = shutil.which("pwsh") or shutil.which("powershell") or "powershell"
+        return [shell, "-NoProfile", "-NonInteractive", "-Command", PWSH_PREFIX + command]
+    return ["/bin/sh", "-c", command]  # what shell=True ran before
+
+
 def _build_shell(ctx: _Context) -> Skill:
     def handler(args: dict[str, Any]) -> SkillResult:
         command = str(args.get("command") or "").strip()
@@ -721,11 +757,12 @@ def _build_shell(ctx: _Context) -> Skill:
                 raise FileToolError(f"{cwd} is not a directory")
             timeout = min(600, max(1, int(args.get("timeout", 60))))
             done = subprocess.run(
-                command,
-                shell=True,
+                shell_argv(command),
                 cwd=str(cwd),
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=timeout,
             )
         except subprocess.TimeoutExpired:
@@ -751,7 +788,8 @@ def _build_shell(ctx: _Context) -> Skill:
         description=(
             "Run one shell command in a project directory, for tests, builds, git "
             "status and similar. Code mode only, and always asks first. Quote paths "
-            "with spaces. Do not use it to edit files when file.replace can."
+            "with spaces. Do not use it to edit files when file.replace can. "
+            + ("This computer runs Windows: commands run in PowerShell." if WINDOWS else "Commands run in a POSIX shell.")
         ),
         parameters={
             "type": "object",

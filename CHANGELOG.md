@@ -2,6 +2,11 @@
 
 ## 0.7.0
 
+- **Windows**: `setup.cmd` and `hive.cmd`, an Edge/Chrome app window instead of GTK, PowerShell for the shell tool, UTF-8 mode, line-ending-safe file edits, and Windows-style risky commands always ask. Voice input stays Linux-only.
+- Claude Code (subscription) works for anyone with Claude Code installed, on Linux and Windows; *make default* runs all of Hive on it.
+- Fixed: the app window (`./hive`) never started the phone listener.
+- Fixed: file search with --files-only lost the file name when a path contained a colon.
+- **Claude on a claude.ai subscription**: a built-in "Claude Code (subscription)" source runs the local `claude -p`, so the claude persona works without API credits. Read-only outside Code mode; in Code mode it follows Hive's file-write and shell safety settings.
 - **Hive Remote**, a phone app (Android APK, or any phone browser): see what Hive is doing, read and continue sessions, answer approvals, and get notifications when a turn needs a yes or finishes. Off until Settings, Phone turns it on. Phones pair with a 6-digit code and can only reach an allowlist of endpoints. `tools/build_apk.py` builds the APK without Gradle.
 - **Import from OpenCode or Claude Code**: Settings, Import finds MCP servers, providers, commands, agents, AGENTS.md/CLAUDE.md and shell rules, and copies the ones you tick.
 - Settings tabs wrap instead of hiding the last one.

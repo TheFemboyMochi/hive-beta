@@ -18,6 +18,7 @@ hint for the model, never a reason to fail the write.
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import shutil
 import subprocess
@@ -84,7 +85,7 @@ _BUILTIN = {".py": _python, ".pyi": _python, ".json": _json, ".toml": _toml}
 def _run(argv: list[str], cwd: Path, timeout: float = 20) -> str:
     try:
         done = subprocess.run(
-            argv, cwd=str(cwd), capture_output=True, text=True, timeout=timeout
+            argv, cwd=str(cwd), capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout
         )
     except (OSError, subprocess.TimeoutExpired):
         return ""
@@ -135,7 +136,7 @@ class Diagnostics:
         return report
 
     def _command(self, path: Path, template: str) -> str:
-        argv = [part.replace("{file}", str(path)) for part in shlex.split(template)]
+        argv = [part.replace("{file}", str(path)) for part in shlex.split(template, posix=os.name != "nt")]
         if "{file}" not in template:
             argv.append(str(path))
         if not argv or shutil.which(argv[0]) is None:

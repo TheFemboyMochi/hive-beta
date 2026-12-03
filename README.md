@@ -33,9 +33,28 @@ give it different personalities, and check on it from your phone.
 
 ## Getting started
 
-You need **Linux**, **Python 3.12 or newer**, and an account with an AI
-provider (or a model running on your own machine). Copy this repository's
-address from the green **Code** button at the top of the page, then:
+You need **Python 3.12 or newer** and one of these: an account with an AI
+provider, a model running on your own machine, or **Claude Code** signed in
+with a claude.ai subscription.
+
+### Windows
+
+1. Install Python from [python.org](https://www.python.org/downloads/) and tick
+   **Add python.exe to PATH** in the installer.
+2. Download `hive-beta-…zip` from the Releases page and unzip it anywhere.
+3. Double-click **`setup.cmd`**. It sets everything up and opens your `.env`
+   file in Notepad: paste your key and save (Claude Code users can skip this).
+4. Double-click **`hive.cmd`**. Hive opens in its own window (Edge app mode,
+   or your browser). Keep the black console window open while you use it:
+   closing it stops Hive.
+
+`hive.cmd text` chats in the terminal instead. On Windows, commands Hive runs
+for you go through PowerShell.
+
+### Linux
+
+Copy this repository's address from the green **Code** button at the top of
+the page (or download the release), then:
 
 ```bash
 git clone <that address> hive
@@ -63,14 +82,31 @@ you want in **Settings → Models → new source**: a name, an address and the
 name of the key in `.env`. Services such as OpenRouter or a local Ollama speak that same
 API.
 
-**Claude** is built in:
+### Claude
+
+**With a claude.ai subscription (Pro, Max, …):** install
+[Claude Code](https://claude.com/claude-code) and sign in once by running
+`claude`. Hive finds it by itself: pick `claude-code/default` in the model
+picker. Hive runs Claude Code for you and shows its answer, using your plan's
+usage, not API credits. If Claude is the only AI you have, go to
+**Settings → Models → Claude Code (subscription) → make default**, and all of
+Hive runs on it.
+
+In Chat and Write mode Claude Code can only read. In Code mode it can edit
+files and run commands only if you set those to *allow* in
+**Settings → Safety**; anything it was not allowed to do is listed under its
+reply. It is slower than a regular chat model, since each reply is a full
+Claude Code run.
+
+**With API credits:** install the Claude extra and sign in:
 
 ```bash
-.venv/bin/pip install -e '.[claude]'
-ant auth login           # or put ANTHROPIC_API_KEY=... in .env
+.venv/bin/pip install -e '.[claude]'     # Windows: .venv\Scripts\pip install -e ".[claude]"
+ant auth login                           # or put ANTHROPIC_API_KEY=... in .env
 ```
 
-Then choose any `claude-…` model from the picker.
+Then choose any `claude-…` model from the picker. API usage is billed by
+Anthropic separately from a claude.ai subscription.
 
 ### Coming from OpenCode or Claude Code?
 
@@ -137,7 +173,8 @@ the same key.
 ## Voice (optional)
 
 Push to talk, transcribed on your own computer, so nothing is sent for
-speech-to-text. Needs `arecord` (alsa-utils) and `faster-whisper`:
+speech-to-text. Linux only for now. Needs `arecord` (alsa-utils) and
+`faster-whisper`:
 
 ```bash
 .venv/bin/pip install faster-whisper
@@ -151,8 +188,8 @@ back out loud. That is on purpose.
 
 - Hive is a beta built by one person, with help from Claude. Expect rough
   edges.
-- It runs on Linux. macOS may work, but it has not been tried. Windows has not
-  been tried at all.
+- It runs on Linux and Windows. Voice input is Linux only for now. macOS may
+  work through `make serve`, but it has not been tried.
 - Undo covers Hive's own file edits, not what a shell command changes.
   Keep **shell** on *ask* if that worries you.
 - The full reference, with every setting, command and design decision, is in
@@ -163,6 +200,9 @@ back out loud. That is on purpose.
 ```bash
 make test        # the whole test suite, no network needed
 ```
+
+On Windows: `.venv\Scripts\python -X utf8 -m unittest discover -s tests`
+with `PYTHONPATH=src`.
 
 The code is plain Python with almost no dependencies, in `src/jarvis/` (the
 package kept its original working name). The window is the web app in

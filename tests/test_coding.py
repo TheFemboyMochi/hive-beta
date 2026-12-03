@@ -4,6 +4,8 @@ import json
 import sys
 import tempfile
 import unittest
+
+from shellcheck import shell_works
 from pathlib import Path
 
 from jarvis.chat import collapse_tool_exchanges, estimate_tokens, prune_tool_results, work_summary
@@ -111,6 +113,7 @@ class FileToolsTest(Base):
         self.assertIn("x.py", result.summary)
         self.assertNotIn("y.py", result.summary)
 
+    @unittest.skipUnless(shell_works(), "this machine's shell does not run commands (Wine's PowerShell stub)")
     def test_shell_defaults_to_the_workdir(self):
         result = self.call("shell.run", command="pwd")
         self.assertTrue(result.ok)

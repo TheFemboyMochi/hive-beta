@@ -190,3 +190,21 @@ class RoutingTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SignInTest(unittest.TestCase):
+    def test_sign_in_is_seen_by_file_presence_only(self):
+        import tempfile
+        from unittest import mock
+        from pathlib import Path
+        from jarvis.claude import claude_signed_in
+
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {"ANTHROPIC_CONFIG_DIR": tmp, "ANTHROPIC_PROFILE": ""}
+            with mock.patch.dict("os.environ", env):
+                self.assertFalse(claude_signed_in())
+                creds = Path(tmp) / "credentials"
+                creds.mkdir()
+                (creds / "default.json").write_text("{}")
+                self.assertTrue(claude_signed_in())
+

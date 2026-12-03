@@ -265,6 +265,34 @@ OpenAI-compatible providers.
 Claude keeps its reasoning between tool calls inside a turn, gets room to think
 (at least 16k output tokens), and refusals fall back server-side.
 
+### Claude on a claude.ai subscription (Claude Code)
+
+No API credits? If Claude Code is installed and signed in on this computer
+(`claude` works in a terminal), the built-in **Claude Code (subscription)**
+source runs it in print mode (`claude -p`), so replies come out of your
+claude.ai plan's usage. Hive never reads or copies Claude Code's login.
+
+- Pick `claude-code/default` (or `/sonnet`, `/opus`, `/haiku`) in the model
+  menu, or give a persona `model = "claude-code/default"`.
+- Only a Claude subscription and no other key? Settings, Models, Claude Code
+  (subscription), *make default*. Everything then runs on it, including
+  summaries; model names Claude Code does not know fall back to your plan's
+  default model.
+
+Claude Code does the work with its own tools, in the session's folder:
+
+- Chat and Write mode: read-only. Edits and commands are switched off.
+- Code mode: edits follow Settings, Safety, *file writes*, and commands follow
+  *shell*. Only *allow* lets it act. Nothing can stop to ask mid-run, so
+  anything that would have asked is denied and listed under the reply.
+- `bypassPermissions` is never used, and every `ANTHROPIC_*` and `CLAUDE_*`
+  variable (except `CLAUDE_CONFIG_DIR`) is removed from its environment, so a
+  key in `.env` cannot quietly move the bill to an API account.
+
+Each reply starts a fresh Claude Code run with the recent conversation passed
+in, so it is slower than a chat model, and Hive's own memory tools are not
+available inside it. It works the same on Linux and Windows.
+
 ## Phone app
 
 Hive Remote checks on Hive from a phone, the way OpenCode's app does: what is
@@ -319,6 +347,62 @@ same page, minus background alerts.
 
 Plain HTTP: the token crosses the network unencrypted. On home Wi-Fi or
 Tailscale (which encrypts) that is fine. On shared Wi-Fi it is not.
+
+### Claude on a claude.ai subscription (Claude Code)
+
+No API credits? The built-in **Claude Code (subscription)** source runs the
+`claude` command you already use, in print mode (`claude -p`), so replies come
+out of your claude.ai plan's usage. Hive never reads or copies Claude Code's
+login. The `claude` persona uses it by default (`model = "claude-code/default"`;
+`/sonnet`, `/opus` and `/haiku` pick a model).
+
+Claude Code does the work with its own tools, in the session's folder:
+
+- Chat and Write mode: read-only. Edits and commands are switched off.
+- Code mode: edits follow Settings, Safety, *file writes*, and commands follow
+  *shell*. Only *allow* lets it act. Nothing can stop to ask mid-run, so
+  anything that would have asked is denied and listed under the reply.
+- `bypassPermissions` is never used, and every `ANTHROPIC_*` and `CLAUDE_*`
+  variable (except `CLAUDE_CONFIG_DIR`) is removed from its environment, so a
+  key in `.env` cannot quietly move the bill to an API account.
+
+Each reply starts a fresh Claude Code run with the recent conversation passed
+in, so it is slower than a chat model (seconds for a question, minutes for real
+work, stopped after 15). Hive's memory and tool calls are not available inside
+it; Claude Code's own CLAUDE.md, settings and MCP servers are.
+
+Hive finds `claude` on PATH, in `~/.local/bin`, or on Windows as
+`%USERPROFILE%\.local\bin\claude.exe` or npm's `claude.cmd`. The briefing goes
+in a temporary file (`--append-system-prompt-file`), because Windows caps a
+command line at 32k characters. Model names Claude Code does not know (the
+router's, say, after *make default*) fall back to the plan's default model.
+
+## Windows
+
+`setup.cmd` makes `.venv` and installs Hive; `hive.cmd` starts it (`text` and
+`serve` as arguments switch mode). What differs from Linux:
+
+- **UTF-8 mode.** Windows Pythons before 3.15 read files as cp1252. The
+  launchers set `PYTHONUTF8=1`, and `python -m jarvis` reruns itself with
+  `-X utf8` when it is off, so personas, memory and emoji survive.
+- **The window.** No GTK: `hive window` starts the server and opens it with
+  Edge or Chrome in `--app` mode (their own window, no tabs), or the default
+  browser. The console stays open; closing it stops Hive.
+- **The shell tool** runs PowerShell (`pwsh` if installed), with output forced
+  to UTF-8. The tool description tells the model so. Windows spellings of
+  risky commands (`Remove-Item -Recurse`, `rd /s`, `format`, `iwr | iex`,
+  `taskkill /f`, registry and service changes) always ask, like their Linux
+  counterparts.
+- **Line endings.** File tools write exactly what they mean (`newline=""`),
+  keep a file's `\r\n` style when editing it, and match edits written with
+  `\n` against `\r\n` files.
+- **MCP servers** named like `npx` resolve to their `.cmd` shim.
+- **Not on Windows yet:** voice input (it needs `arecord`), and POSIX file
+  modes (`data/remote.json` and `.env` rely on the user profile's own ACLs).
+
+The suite runs under the official Windows Python (checked under Wine:
+everything passes; the Linux-only voice tests and, under Wine's stub
+PowerShell, the two shell tests skip themselves).
 
 ## The orb and persona colours
 

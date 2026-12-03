@@ -30,7 +30,8 @@ class AccessTest(unittest.TestCase):
         paired = self.access.pair(code, "Muse 9")
         self.assertTrue(self.access.check(paired["token"]))
         self.assertNotIn(paired["token"], self.path.read_text())
-        self.assertEqual(oct(self.path.stat().st_mode & 0o777), "0o600")
+        if os.name != "nt":  # Windows has no POSIX mode bits
+            self.assertEqual(oct(self.path.stat().st_mode & 0o777), "0o600")
         with self.assertRaises(ValueError):
             self.access.pair(code, "again")  # one use
         # A fresh store reads the same devices back.

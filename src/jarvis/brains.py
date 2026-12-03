@@ -52,6 +52,12 @@ class BrainPool:
             if cached is not None:
                 return cached
             key = self.cfg.key_for(chosen.name)
+            if chosen.kind == "claude-code":
+                from .claude_code import ClaudeCodeBrain
+
+                made = ClaudeCodeBrain()
+                self._brains[chosen.name] = made
+                return made
             if chosen.kind == "anthropic":
                 from .claude import ClaudeBrain
 
@@ -99,7 +105,7 @@ class BrainPool:
     def catalog(self, name: str = "") -> dict[str, Any]:
         """Ask the provider what it serves. Used by the settings pane."""
         chosen = self.cfg.provider(name)
-        if chosen.kind == "anthropic":
+        if chosen.kind in {"anthropic", "claude-code"}:
             try:
                 return self.brain(chosen.name).catalog()
             except BrainError as exc:
