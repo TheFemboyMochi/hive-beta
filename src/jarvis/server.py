@@ -25,7 +25,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import modes
+from . import modes, update
+from . import report as error_report
 from .brain import BrainError, TurnCancelled
 from . import __version__
 from .brains import BrainPool
@@ -108,6 +109,8 @@ class Job:
                 return  # already stopped: the worker's late finish is a no-op
             self.status = status
             self.error = error
+        if status == "error":
+            error_report.note("turn", error)
         self.emit("done", status=status, error=error)
 
     def cancel(self) -> bool:
@@ -204,6 +207,7 @@ class Service:
 
         self.remote = RemoteAccess(cfg.remote.state)
         self.remote_listener = None  # set by serve(); None in tests and the REPL
+        self.port = 0  # the port actually bound, set by serve() and the window
         self.active: dict[str, Job] = {}
         self.turn_locks: dict[str, threading.Lock] = {}
         self.lock = threading.RLock()
@@ -233,6 +237,107 @@ class Service:
 
     def default_workdir(self) -> Path:
         return Path(self.cfg.tools.workdir or self.cfg.tools.roots[0])
+
+    # -- updates --------------------------------------------------------
+
+    UPDATE_CHECK_S = 6 * 3600
+    _update_cache: tuple[float, dict] | None = None
+
+    def update_status(self, *, root: Path | None = None, fetch_json=None) -> dict:
+        """Is a newer release out? Asks GitHub at most every few hours."""
+        root = root or error_report.install_root()
+        current = update.read_release(root)
+        base = {"available": False, "current": current, "version": __version__}
+        if update.is_source_install(root):
+            return {**base, "reason": "source install"}
+        repo = update.find_repo(root, self.cfg.feedback.issues)
+        if not repo or not current:
+            return {**base, "reason": "no release to compare with"}
+        cached = self._update_cache
+        if cached and time.time() - cached[0] < self.UPDATE_CHECK_S and cached[1].get("repo") == repo:
+            latest = cached[1]
+        else:
+            try:
+                latest = update.latest_release(repo, fetch_json or update._fetch_json)
+            except update.UpdateError as exc:
+                return {**base, "reason": str(exc)}
+            latest = {**latest, "repo": repo}
+            self._update_cache = (time.time(), latest)
+        tag = latest.get("tag", "")
+        windows = os.name == "nt"
+        return {
+            **base,
+            "available": update.newer(tag, current),
+            "latest": tag,
+            "name": latest.get("name", tag),
+            "url": latest.get("url", ""),
+            "notes": latest.get("notes", ""),
+            "command": "double-click update.cmd" if windows else "./hive update",
+        }
+
+    def start_update(self, *, root: Path | None = None, spawn=None, exit_after: float | None = 1.0) -> dict:
+        """The "update now" button: hand over to the updater, then close.
+
+        The updater runs in its own process, waits for this one to let go of
+        the port, updates, and opens Hive again in the same mode. Hive has to
+        be closed for that: on Windows a running Hive holds files pip needs.
+        """
+        import subprocess
+        import sys
+
+        root = root or error_report.install_root()
+        if update.is_source_install(root):
+            raise ValueError("this is the source install; it is never updated from GitHub")
+        if self.active:
+            raise ValueError("a reply is still being written; wait for it or press Stop, then update")
+        mode = os.environ.get("HIVE_LAUNCH_MODE", "serve")
+        command = [
+            sys.executable, "-X", "utf8", "-m", "jarvis", "update",
+            "--wait", "--port", str(self.port or self.cfg.server.port), "--relaunch", mode,
+        ]
+        env = dict(os.environ, PYTHONPATH="src")
+        env.pop("HIVE_NO_UTF8_RERUN", None)
+        if spawn is None:
+            if os.name == "nt":
+                # Its own console window, so the user can watch it work.
+                subprocess.Popen(command, cwd=root, env=env, creationflags=subprocess.CREATE_NEW_CONSOLE)
+            else:
+                log_path = root / "data" / "logs" / "update.log"
+                log_path.parent.mkdir(parents=True, exist_ok=True)
+                log = open(log_path, "a", encoding="utf-8")
+                subprocess.Popen(
+                    command, cwd=root, env=env, stdin=subprocess.DEVNULL,
+                    stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+                )
+        else:
+            spawn(command, root, env)
+        if exit_after is not None:
+            threading.Thread(target=self._exit_for_update, args=(exit_after,), daemon=True).start()
+        return {"started": True, "mode": mode}
+
+    def _exit_for_update(self, delay: float) -> None:
+        time.sleep(delay)  # let the answer reach the page first
+        try:
+            if self.remote_listener is not None:
+                self.remote_listener.stop()
+        except Exception:
+            pass
+        worker = threading.Thread(target=self.shutdown, daemon=True)
+        worker.start()
+        worker.join(20)  # session summaries, but never hold the update for long
+        os._exit(0)
+
+    def whats_new(self, root: Path | None = None) -> dict:
+        """This version's section of CHANGELOG.md."""
+        root = root or error_report.install_root()
+        try:
+            text = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+        except OSError:
+            return {"version": __version__, "notes": ""}
+        match = re.search(
+            rf"^## {re.escape(__version__)}\s*$(.*?)(?=^## |\Z)", text, flags=re.M | re.S
+        )
+        return {"version": __version__, "notes": match.group(1).strip() if match else ""}
 
     def _check_workdir(self, raw: str) -> Path:
         target = Path(str(raw)).expanduser().resolve()
@@ -1107,6 +1212,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send(status, body, "application/json; charset=utf-8")
 
     def _error(self, status: int, message: str) -> None:
+        if status >= 500:
+            error_report.note(f"{self.command} {urlparse(self.path).path}", message)
         self._json({"error": message}, status)
 
     def _body(self) -> dict:
@@ -1231,6 +1338,18 @@ class Handler(BaseHTTPRequestHandler):
                     "mcp": service.mcp.status(),
                 }
             )
+            return
+        if path == "/api/report":
+            self._json({"text": error_report.build(service.cfg)})
+            return
+        if path == "/api/setup-check":
+            self._json({"problems": error_report.setup_problems(service.cfg)})
+            return
+        if path == "/api/update":
+            self._json(service.update_status())
+            return
+        if path == "/api/whatsnew":
+            self._json(service.whats_new())
             return
         if path == "/api/sessions":
             self._json({"sessions": service.sessions.list()})
@@ -1508,6 +1627,9 @@ class Handler(BaseHTTPRequestHandler):
             job = service.compact(match.group(1))
             self._json({"job": job.id}, 202)
             return
+        if path == "/api/update/apply" and method == "POST":
+            self._json(service.start_update(), 202)
+            return
         if path == "/api/feedback" and method == "POST":
             self._json(service.leave_feedback(self._body()))
             return
@@ -1677,6 +1799,7 @@ def serve(cfg: Config, host: str = "127.0.0.1", port: int = 8777, quiet: bool = 
         else:
             print(f"phone app: {service.remote_listener.error}")
     actual_port = httpd.server_address[1]
+    service.port = actual_port
     print(f"{cfg.identity.name} is listening on http://{host}:{actual_port}")
     stats = service.store.stats()
     print(

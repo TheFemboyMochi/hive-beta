@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.9.0
+
+- **Update button**: when a newer release is out, Hive shows a note with **update now**. Hive closes, updates, reinstalls its packages and opens again by itself; the page reloads when it is back. After updating, it shows what's new once.
+- **One line for old installs**: v0.1 and v0.2 have no button, so `irm .../upgrade.ps1 | iex` in PowerShell (or `curl .../upgrade.sh | bash` on Linux) finds the Hive folder and updates it in place, keeping keys, settings, memory and personas.
+- Updater fixes: a download GitHub cuts short is retried instead of crashing; the Linux launcher keeps its executable bit after a zip update; a run with nothing new says "already up to date".
+- **Updates come from releases**, not from whatever is on the main branch. `update --undo` goes back to the version before the last update. The updater refuses to run while Hive is open (that is what broke updates on Windows); `--force` overrides.
+- **Copy error report**: next to any error, and in Settings → Feedback. Version, system, setup and the last errors with tracebacks, with keys, names, e-mail addresses, webhooks and home folders blanked out.
+- **Setup check**: on start, Hive says in plain words when the chosen model has no API key (or Claude Code is not installed), with a button to the right settings page, instead of failing on the first message.
+- **Notifications**: when the window is in the background, an approval card chimes and shows a system notification, and a finished reply or an error flashes the title. Hive asks for notification permission on your first message.
+- **Edit and resend**: *edit* on one of your saved messages now rewinds to before it and puts the text back in the box to change and send. *retry* still regenerates the last reply.
+
 ## 0.8.0
 
 - **Update without starting over**: `update.cmd` (or `hive.cmd update`) on Windows, `./hive update` on Linux. A git clone runs `git pull`; an unzipped download fetches the newest code from the beta repo. Your `.env`, `config.toml`, memory (`data/`), `User.md`, `terms.txt` and personas are never overwritten. Close Hive first, then start it again afterwards.

@@ -15,6 +15,17 @@ from jarvis.profile import Profile
 from jarvis.server import Server, Service
 
 
+def open_or_explain(request, timeout=15):
+    """urlopen, but a 500 says what the server said, so a rare failure can be traced."""
+    try:
+        return urlopen(request, timeout=timeout)
+    except HTTPError as exc:
+        if exc.code < 500:
+            raise
+        detail = exc.read().decode("utf-8", "replace")[:2000]
+        raise AssertionError(f"server error {exc.code}: {detail}") from exc
+
+
 class FakeBrain:
     """Answers instantly, so a job finishes before the poll gives up."""
 
@@ -92,11 +103,11 @@ class ServerTest(unittest.TestCase):
         return f"http://127.0.0.1:{self.port}{path}"
 
     def get(self, path):
-        with urlopen(self.url(path), timeout=15) as response:
+        with open_or_explain(self.url(path), timeout=15) as response:
             return response.status, json.loads(response.read().decode("utf-8"))
 
     def get_raw(self, path):
-        with urlopen(self.url(path), timeout=15) as response:
+        with open_or_explain(self.url(path), timeout=15) as response:
             return response.status, response.headers["Content-Type"], response.read()
 
     def post(self, path, payload, headers=None):
@@ -107,7 +118,7 @@ class ServerTest(unittest.TestCase):
             method="POST",
             headers={"Content-Type": "application/json", **(headers or {})},
         )
-        with urlopen(request, timeout=20) as response:
+        with open_or_explain(request, timeout=20) as response:
             return response.status, json.loads(response.read().decode("utf-8"))
 
     def patch(self, path, payload):
@@ -118,7 +129,7 @@ class ServerTest(unittest.TestCase):
             method="PATCH",
             headers={"Content-Type": "application/json"},
         )
-        with urlopen(request, timeout=15) as response:
+        with open_or_explain(request, timeout=15) as response:
             return response.status, json.loads(response.read().decode("utf-8"))
 
     def put(self, path, payload):
@@ -129,12 +140,12 @@ class ServerTest(unittest.TestCase):
             method="PUT",
             headers={"Content-Type": "application/json"},
         )
-        with urlopen(request, timeout=15) as response:
+        with open_or_explain(request, timeout=15) as response:
             return response.status, json.loads(response.read().decode("utf-8"))
 
     def delete(self, path):
         request = Request(self.url(path), method="DELETE")
-        with urlopen(request, timeout=15) as response:
+        with open_or_explain(request, timeout=15) as response:
             return response.status, json.loads(response.read().decode("utf-8"))
 
     def assert_client_error(self, call, code):
@@ -551,6 +562,149 @@ class ServerTest(unittest.TestCase):
 
     def test_bad_decision_is_a_400(self):
         self.assert_client_error(lambda: self.post("/api/jobs/j-nothing/approval", {"decision": "maybe"}), 400)
+
+
+    # -- help when things go wrong -------------------------------------
+
+    def test_error_report_is_safe_to_paste(self):
+        from jarvis import report
+
+        report.clear()
+        secret = "sk-" + "a1" * 20
+        os.environ["HIVE_TEST_FAKE_KEY"] = secret
+        try:
+            try:
+                raise RuntimeError(f"provider said no to key {secret} for someone@example.com")
+            except RuntimeError as exc:
+                report.note("turn", str(exc))
+            status, data = self.get("/api/report")
+        finally:
+            os.environ.pop("HIVE_TEST_FAKE_KEY", None)
+        self.assertEqual(status, 200)
+        text = data["text"]
+        self.assertIn("Hive error report", text)
+        self.assertIn("RuntimeError", text)
+        self.assertNotIn(secret, text)
+        self.assertNotIn("someone@example.com", text)
+        self.assertNotIn(str(Path.home()) + os.sep, text)
+        report.clear()
+
+    def test_a_failed_turn_lands_in_the_report(self):
+        from jarvis import report
+        from jarvis.server import Job
+
+        report.clear()
+        Job("s-x").finish("error", "BrainError: 503 from the provider")
+        self.assertIn("503 from the provider", self.get("/api/report")[1]["text"])
+        report.clear()
+
+    def test_setup_check_answers(self):
+        status, data = self.get("/api/setup-check")
+        self.assertEqual(status, 200)
+        self.assertIsInstance(data["problems"], list)
+
+    def test_setup_check_names_a_missing_key(self):
+        from jarvis import report
+
+        from jarvis.brains import BrainPool
+
+        cfg = self.service.cfg
+        provider = BrainPool(cfg).provider_for(cfg.models.reasoner)
+        saved = os.environ.pop(provider.key_env, None)
+        try:
+            problems = report.setup_problems(cfg)
+        finally:
+            if saved is not None:
+                os.environ[provider.key_env] = saved
+        if provider.kind == "openai":
+            self.assertTrue(any(provider.key_env in p["fix"] for p in problems))
+
+    def test_whats_new_reads_this_versions_changelog(self):
+        from jarvis import __version__
+
+        root = Path(self.tmp.name) / "wn"
+        root.mkdir(exist_ok=True)
+        (root / "CHANGELOG.md").write_text(
+            f"# Changelog\n\n## {__version__}\n\n- shiny\n\n## 0.0.1\n\n- old\n", encoding="utf-8"
+        )
+        data = self.service.whats_new(root)
+        self.assertEqual(data["notes"], "- shiny")
+        self.assertEqual(self.get("/api/whatsnew")[0], 200)
+
+    def test_update_now_hands_over_to_the_updater(self):
+        root = Path(self.tmp.name) / "apply"
+        (root / "src" / "jarvis").mkdir(parents=True, exist_ok=True)
+        spawned = []
+        os.environ["HIVE_LAUNCH_MODE"] = "window"
+        try:
+            data = self.service.start_update(
+                root=root, spawn=lambda cmd, cwd, env: spawned.append((cmd, cwd, env)), exit_after=None
+            )
+        finally:
+            os.environ.pop("HIVE_LAUNCH_MODE", None)
+        self.assertTrue(data["started"])
+        command, cwd, env = spawned[0]
+        self.assertEqual(cwd, root)
+        self.assertEqual(command[command.index("update") :][:2], ["update", "--wait"])
+        self.assertEqual(command[-2:], ["--relaunch", "window"])
+        self.assertEqual(env["PYTHONPATH"], "src")
+
+    def test_update_now_waits_for_a_running_reply(self):
+        root = Path(self.tmp.name) / "apply2"
+        (root / "src" / "jarvis").mkdir(parents=True, exist_ok=True)
+        self.service.active["s-busy"] = object()
+        try:
+            with self.assertRaises(ValueError):
+                self.service.start_update(root=root, spawn=lambda *a: None, exit_after=None)
+        finally:
+            self.service.active.pop("s-busy", None)
+        (root / "tools").mkdir()
+        (root / "tools" / "make_beta.py").write_text("")
+        with self.assertRaises(ValueError):
+            self.service.start_update(root=root, spawn=lambda *a: None, exit_after=None)
+
+    def test_update_now_is_refused_on_this_source_install_over_http(self):
+        # The test run itself lives in the source install (or a beta build
+        # without a running Hive); either way it must not start an updater here.
+        from jarvis import report
+        from jarvis.update import is_source_install
+
+        if not is_source_install(report.install_root()):
+            self.skipTest("only meaningful in the source install")
+        with self.assertRaises(HTTPError) as caught:
+            self.post("/api/update/apply", {})
+        self.assertEqual(caught.exception.code, 400)
+
+    def test_update_status(self):
+        root = Path(self.tmp.name) / "upd"
+        (root / "src" / "jarvis").mkdir(parents=True, exist_ok=True)
+        service = self.service
+        saved_cfg, saved_cache = service.cfg, service._update_cache
+        service.cfg = replace(service.cfg, feedback=replace(service.cfg.feedback, issues="https://github.com/o/r"))
+        service._update_cache = None
+        releases = [{"tag_name": "v0.3", "name": "Beta 0.3", "html_url": "https://github.com/o/r/releases/tag/v0.3"}]
+        try:
+            # No RELEASE file: nothing to compare with, and GitHub is not asked.
+            asked = []
+            data = service.update_status(root=root, fetch_json=lambda url: asked.append(url) or releases)
+            self.assertFalse(data["available"])
+            self.assertEqual(asked, [])
+            (root / "RELEASE").write_text("v0.2\n")
+            data = service.update_status(root=root, fetch_json=lambda url: releases)
+            self.assertTrue(data["available"])
+            self.assertEqual((data["current"], data["latest"]), ("v0.2", "v0.3"))
+            # Cached: GitHub is not asked again within the hour.
+            data = service.update_status(root=root, fetch_json=lambda url: asked.append(url) or [])
+            self.assertTrue(data["available"])
+            self.assertEqual(asked, [])
+            (root / "RELEASE").write_text("v0.3\n")
+            self.assertFalse(service.update_status(root=root)["available"])
+            # The source install never offers an update.
+            (root / "tools").mkdir()
+            (root / "tools" / "make_beta.py").write_text("")
+            self.assertFalse(service.update_status(root=root)["available"])
+        finally:
+            service.cfg, service._update_cache = saved_cfg, saved_cache
 
 
 class JobTest(unittest.TestCase):

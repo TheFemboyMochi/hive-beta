@@ -108,7 +108,9 @@ def run_browser_app(cfg: Config, host: str = "127.0.0.1", port: int = 8777, quie
         if _wait_for(base, cfg.identity.name, timeout=60):
             open_app_window(base)
 
-    threading.Thread(target=opener, daemon=True).start()
+    # After "update now" the old window is still open and reloads by itself.
+    if not os.environ.pop("HIVE_RESTARTED", ""):
+        threading.Thread(target=opener, daemon=True).start()
     print(f"{cfg.identity.name} opens in a browser window. Keep this window open: closing it stops {cfg.identity.name}.")
     return serve(cfg, host=host, port=port, quiet=quiet)
 
@@ -132,6 +134,7 @@ def run_window(cfg: Config, host: str = "127.0.0.1", port: int = 8777, quiet: bo
         if cfg.remote.enabled and not service.remote_listener.start():
             print(f"phone app: {service.remote_listener.error}", file=sys.stderr)
         port = httpd.server_address[1]
+        service.port = port
         base = f"http://{host}:{port}"
         threading.Thread(
             target=httpd.serve_forever,

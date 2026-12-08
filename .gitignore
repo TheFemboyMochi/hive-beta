@@ -17,3 +17,4 @@ data/feedback/*.json
 # Android build output (the APK ships as a release download)
 build/
 dist/
+.update-backup/

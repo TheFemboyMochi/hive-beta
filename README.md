@@ -77,18 +77,30 @@ lists the commands.
 
 ### Updating
 
-Close Hive, then:
+When a new version is out, Hive shows a note at the top. Click **update now**:
+Hive closes, updates itself and opens again. Your `.env`, `config.toml`,
+memory, profile and personas are kept.
 
-- **Windows:** double-click **`update.cmd`** (or run `hive.cmd update`).
-- **Linux:** `./hive update`.
+Without the app open you can also double-click **`update.cmd`** (Windows) or
+run `./hive update` (Linux). If a new version misbehaves,
+`hive.cmd update --undo` (Linux: `./hive update --undo`) puts the previous one
+back.
 
-It downloads the newest version (or runs `git pull` if you cloned) and keeps
-your `.env`, `config.toml`, memory, profile and personas. Coming from v0.1?
-That version has no updater yet, so do it by hand once: unzip this release into
-a new folder, copy `.env`, `config.toml`, `User.md`, `terms.txt` and the `data`
-and `personas` folders across from the old one, then run `setup.cmd` (Linux:
-`make setup`). Every update after that is one command. If you cloned with git,
-`git pull` is all you need.
+**On v0.1 or v0.2?** Those have no update button yet. Close Hive, open
+PowerShell and paste this one line; it finds your Hive folder by itself:
+
+```powershell
+irm https://raw.githubusercontent.com/TheFemboyMochi/hive-beta/main/upgrade.ps1 | iex
+```
+
+On Linux, inside your Hive folder:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/TheFemboyMochi/hive-beta/main/upgrade.sh | bash
+```
+
+After that, updates are the button. If you cloned with git, `git pull` is all
+you need.
 
 ### Choosing a model
 
@@ -205,6 +217,9 @@ back out loud. That is on purpose.
   edges.
 - It runs on Linux and Windows. Voice input is Linux only for now. macOS may
   work through `make serve`, but it has not been tried.
+- Something broke? Click **copy error report** (next to the error, or in
+  Settings → Feedback) and paste it to whoever helps you. It leaves out your
+  keys, name and e-mail.
 - Undo covers Hive's own file edits, not what a shell command changes.
   Keep **shell** on *ask* if that worries you.
 - The full reference, with every setting, command and design decision, is in

@@ -57,6 +57,10 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="working directory for new sessions (default: [tools] workdir or the first root)",
     )
+    parser.add_argument("--undo", action="store_true", help="update: go back to the version before the last update")
+    parser.add_argument("--force", action="store_true", help="update: even if Hive looks like it is running")
+    parser.add_argument("--wait", action="store_true", help=argparse.SUPPRESS)  # update: wait for Hive to close
+    parser.add_argument("--relaunch", default=None, help=argparse.SUPPRESS)  # update: then reopen it in this mode
     parser.add_argument("--version", action="version", version=f"jarvis {__version__}")
     args = parser.parse_args(argv)
 
@@ -68,12 +72,23 @@ def main(argv: list[str] | None = None) -> int:
 
         root = Path(__file__).resolve().parents[2]
         try:
-            repo = load_config().feedback.issues
+            update_cfg = load_config()
+            repo, port = update_cfg.feedback.issues, update_cfg.server.port
         except Exception:
-            repo = ""
-        return run_update(root, repo)
+            repo, port = "", 8777
+        return run_update(
+            root,
+            repo,
+            port=port,
+            undo_last=args.undo,
+            force=args.force,
+            wait=args.wait,
+            relaunch_mode=args.relaunch,
+        )
 
     cfg = load_config()
+    # The app's "update now" button reopens Hive the way it was started.
+    os.environ["HIVE_LAUNCH_MODE"] = args.mode
     if args.dir:
         from dataclasses import replace
         from pathlib import Path

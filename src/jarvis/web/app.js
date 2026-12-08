@@ -477,9 +477,15 @@ function makeTurn(options) {
   if (role === "user") {
     const edit = el("button", "act-mini", "edit");
     edit.type = "button";
-    edit.title = "Put this back in the composer";
+    edit.title = messageId
+      ? "Change this message and send it again (what came after it is removed)"
+      : "Put this back in the composer";
     edit.addEventListener("click", (ev) => {
       ev.stopPropagation();
+      if (messageId) {
+        revertTurn(messageId, text);
+        return;
+      }
       input.value = text;
       autoGrow();
       input.focus();
@@ -573,7 +579,7 @@ async function retryTurn(turn) {
   }
 }
 
-async function revertTurn(messageId) {
+async function revertTurn(messageId, editText = null) {
   if (state.busy || !state.sessionId) return;
   let changed = [];
   try {
@@ -588,7 +594,9 @@ async function revertTurn(messageId) {
       (changed.length > 8 ? `\n  and ${changed.length - 8} more` : "")
     : "";
   const ok = window.confirm(
-    `Revert to before this message? This removes it and everything after it from the session.${files}`
+    editText === null
+      ? `Revert to before this message? This removes it and everything after it from the session.${files}`
+      : `Edit this message? It and everything after it leave the session, and your text goes back in the box to change and send.${files}`
   );
   if (!ok) return;
   try {
@@ -598,6 +606,12 @@ async function revertTurn(messageId) {
     });
     await openSession(state.sessionId);
     await loadSessions();
+    if (editText !== null) {
+      input.value = editText;
+      autoGrow();
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    }
     toast(revertNote(result));
   } catch (err) {
     toast(err.message);
@@ -887,6 +901,13 @@ function setStatus(text, kind = "") {
     return;
   }
   statusEl.appendChild(document.createTextNode(text));
+  if (kind === "error") {
+    const copy = el("button", "status-report", "copy error report");
+    copy.type = "button";
+    copy.title = "Copy a report (no keys or names) to paste to whoever helps you";
+    copy.addEventListener("click", copyReport);
+    statusEl.appendChild(copy);
+  }
 }
 
 function pushTrail(text) {
@@ -1038,6 +1059,7 @@ async function send(queued) {
   const fromQueue = typeof queued === "string";
   let text = fromQueue ? queued : input.value.trim();
   if (!state.sessionId) return;
+  if (!fromQueue) askNotifyPermission(); // needs a click or key press to be allowed to ask
   if (state.busy) {
     if (fromQueue) {
       state.queue.unshift(text);
@@ -1202,6 +1224,7 @@ function handleEvent(event, jobId, optimistic) {
     case "approval":
       wake(false); // a question for the user should not wait behind the sleep screen
       renderApproval(event, jobId);
+      notifyAway("Hive needs your OK", `${event.name || "a tool"} is waiting for approval`, true);
       break;
     case "approval_done":
       markApproval(event.decision);
@@ -1229,6 +1252,7 @@ function handleEvent(event, jobId, optimistic) {
       scrollDown();
       setStatus("");
       hideTrail();
+      notifyAway(`${event.name || "Hive"} answered`, (event.text || "").slice(0, 120), false);
       flashMood("speaking", 1800);
       break;
     }
@@ -1247,6 +1271,7 @@ function handleEvent(event, jobId, optimistic) {
       break;
     case "error":
       flashMood("error", 2400);
+      notifyAway("Hive hit an error", event.error || "the turn failed", false);
       setStatus(event.error || "the turn failed", "error");
       if (optimistic && optimistic.parentNode) {
         optimistic.appendChild(el("span", "note", "did not go through"));
@@ -2476,6 +2501,17 @@ function renderFeedbackPane(body) {
   );
   body.appendChild(where);
 
+  const reportRow = el("div", "acts");
+  const reportBtn = el("button", "act", "copy error report");
+  reportBtn.type = "button";
+  reportBtn.title = "Version, system, setup and the last errors, with keys and names blanked out";
+  reportBtn.addEventListener("click", copyReport);
+  reportRow.appendChild(reportBtn);
+  body.appendChild(reportRow);
+  body.appendChild(
+    el("p", "hintline", "Something broke? Copy the error report and paste it to whoever helps you. It has no keys, names or e-mail addresses in it.")
+  );
+
   if (cos.pending > 0) {
     const queued = el("p", "hintline", `${cos.pending} earlier note${cos.pending === 1 ? " was" : "s were"} never sent.`);
     body.appendChild(queued);
@@ -3051,6 +3087,272 @@ function bind() {
   });
 }
 
+// -- notices: update available, what's new, setup problems -------------
+
+function dismissed(id) {
+  try {
+    return localStorage.getItem(`hive.notice.${id}`) === "1";
+  } catch (err) {
+    return false;
+  }
+}
+
+function showNotice(id, text, actions = [], kind = "") {
+  if (id && dismissed(id)) return null;
+  const head = $(".stage-head");
+  if (!head) return null;
+  let bar = $(".notices");
+  if (!bar) {
+    bar = el("div", "notices");
+    head.after(bar);
+  }
+  if (id) {
+    for (const old of bar.querySelectorAll(".notice")) {
+      if (old.dataset.notice === id) old.remove();
+    }
+  }
+  const node = el("div", `notice ${kind}`.trim());
+  if (id) node.dataset.notice = id;
+  node.appendChild(el("span", "notice-text", text));
+  const close = () => {
+    node.remove();
+    if (!bar.children.length) bar.remove();
+  };
+  for (const action of actions) {
+    const button = el("button", "act-mini", action.label);
+    button.type = "button";
+    button.addEventListener("click", () => {
+      if (action.run) action.run();
+      if (action.close !== false) close();
+    });
+    node.appendChild(button);
+  }
+  const x = el("button", "notice-x", "×");
+  x.type = "button";
+  x.title = "Hide";
+  x.setAttribute("aria-label", "Hide this note");
+  x.addEventListener("click", () => {
+    if (id) {
+      try {
+        localStorage.setItem(`hive.notice.${id}`, "1");
+      } catch (err) {
+        /* private mode: it just comes back next time */
+      }
+    }
+    close();
+  });
+  node.appendChild(x);
+  bar.appendChild(node);
+  return node;
+}
+
+function showNotes(title, markdown, link) {
+  const dialog = el("dialog", "notes-dialog");
+  dialog.appendChild(el("h3", null, title));
+  const notes = markdown || "No notes.";
+  const body = window.renderMarkdown ? window.renderMarkdown(notes) : el("pre", null, notes);
+  body.classList.add("notes-body");
+  dialog.appendChild(body);
+  const acts = el("div", "acts");
+  if (link && /^https:\/\/github\.com\//.test(link)) {
+    const open = el("a", "act", "open on GitHub");
+    open.href = link;
+    open.target = "_blank";
+    open.rel = "noopener";
+    acts.appendChild(open);
+  }
+  const ok = el("button", "act primary", "close");
+  ok.type = "button";
+  ok.addEventListener("click", () => dialog.close());
+  acts.appendChild(ok);
+  dialog.appendChild(acts);
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.appendChild(dialog);
+  dialog.showModal();
+}
+
+async function checkForUpdate() {
+  let data;
+  try {
+    data = await api("/api/update");
+  } catch (err) {
+    return;
+  }
+  if (!data || !data.available) return;
+  showNotice(
+    `update-${data.latest}`,
+    `${data.name || data.latest} is out (you have ${data.current}).`,
+    [
+      { label: "update now", close: false, run: () => applyUpdate(data) },
+      { label: "what's in it", close: false, run: () => showNotes(data.name || data.latest, data.notes, data.url) },
+    ],
+    "update"
+  );
+}
+
+async function applyUpdate(data) {
+  const ok = window.confirm(
+    `Update to ${data.name || data.latest}?\n\nHive closes, updates and opens again by itself (about a minute). ` +
+      "Your keys, settings, memory and personas are kept."
+  );
+  if (!ok) return;
+  try {
+    await api("/api/update/apply", { method: "POST" });
+  } catch (err) {
+    toast(err.message);
+    return;
+  }
+  const cover = el("div", "update-cover");
+  cover.appendChild(el("div", "update-title", `Updating to ${data.name || data.latest}`));
+  const line = el("div", "update-line", "Hive is closing to update. It opens again by itself.");
+  cover.appendChild(line);
+  document.body.appendChild(cover);
+  const started = Date.now();
+  let wentDown = false;
+  const poll = async () => {
+    try {
+      const response = await fetch("/api/state", { cache: "no-store" });
+      if (response.ok && wentDown) {
+        line.textContent = "Done. Reloading ...";
+        setTimeout(() => location.reload(), 600);
+        return;
+      }
+    } catch (err) {
+      wentDown = true;
+      line.textContent = "Updating ... (this window reloads when Hive is back)";
+    }
+    if (Date.now() - started > 5 * 60 * 1000) {
+      line.textContent = `Hive has not come back yet. Start it the usual way; if the update failed, ${data.command} shows why.`;
+      return;
+    }
+    setTimeout(poll, 1500);
+  };
+  setTimeout(poll, 1500);
+}
+
+async function checkWhatsNew(version) {
+  let seen = null;
+  try {
+    seen = localStorage.getItem("hive.seenVersion");
+    localStorage.setItem("hive.seenVersion", version);
+  } catch (err) {
+    return;
+  }
+  if (!seen || seen === version) return;
+  let data;
+  try {
+    data = await api("/api/whatsnew");
+  } catch (err) {
+    return;
+  }
+  if (!data.notes) return;
+  showNotice(null, `Updated to ${version}.`, [
+    { label: "what's new", run: () => showNotes(`What's new in ${version}`, data.notes) },
+  ]);
+}
+
+async function checkSetup() {
+  let data;
+  try {
+    data = await api("/api/setup-check");
+  } catch (err) {
+    return;
+  }
+  for (const problem of (data.problems || []).slice(0, 3)) {
+    const actions = problem.pane
+      ? [{ label: "open settings", run: () => openSettings(problem.pane) }]
+      : [];
+    showNotice(null, `${problem.text} ${problem.fix}`, actions, "problem");
+  }
+}
+
+async function copyReport() {
+  try {
+    const data = await api("/api/report");
+    copyText(data.text);
+    toast("report copied: paste it where you ask for help");
+  } catch (err) {
+    toast(`could not make the report: ${err.message}`);
+  }
+}
+
+// -- notifications when the window is in the background ----------------
+
+const baseTitle = document.title;
+let titleTimer = null;
+
+function windowAway() {
+  return document.hidden || !document.hasFocus();
+}
+
+function askNotifyPermission() {
+  if (!("Notification" in window) || Notification.permission !== "default") return;
+  try {
+    const asked = Notification.requestPermission();
+    if (asked && asked.catch) asked.catch(() => {});
+  } catch (err) {
+    /* some webviews throw instead of asking */
+  }
+}
+
+function chime() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    const now = ctx.currentTime;
+    [660, 880].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const start = now + i * 0.14;
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.12, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.25);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.3);
+    });
+    setTimeout(() => ctx.close().catch(() => {}), 800);
+  } catch (err) {
+    /* no sound is fine */
+  }
+}
+
+function notifyAway(title, body, urgent) {
+  if (!windowAway()) return;
+  if (urgent) chime();
+  if ("Notification" in window && Notification.permission === "granted") {
+    try {
+      const note = new Notification(title, { body, tag: "hive", silent: !urgent });
+      note.onclick = () => {
+        window.focus();
+        note.close();
+      };
+    } catch (err) {
+      /* some webviews expose the API but refuse to show */
+    }
+  }
+  clearInterval(titleTimer);
+  let on = false;
+  titleTimer = setInterval(() => {
+    on = !on;
+    document.title = on ? `● ${title}` : baseTitle;
+  }, 1000);
+}
+
+function stopTitleFlash() {
+  if (!titleTimer) return;
+  clearInterval(titleTimer);
+  titleTimer = null;
+  document.title = baseTitle;
+}
+
+window.addEventListener("focus", stopTitleFlash);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) stopTitleFlash();
+});
+
 async function boot() {
   bind();
   startIdleWatch();
@@ -3087,6 +3389,9 @@ async function boot() {
       );
     }
     input.focus();
+    checkSetup();
+    checkWhatsNew(data.version);
+    checkForUpdate();
   } catch (err) {
     setStatus(`cannot reach the service: ${err.message}`, "error");
   }
