@@ -26,13 +26,13 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 from . import modes
-from .brain import BrainError
+from .brain import BrainError, TurnCancelled
 from . import __version__
 from .brains import BrainPool
 from .claude import claude_signed_in
 from .claude_code import find_claude
-from .chat import Conversation, Prepared, work_summary
-from .config import Config, load_config
+from .chat import STOPPED_REPLY, Conversation, Prepared, work_summary
+from .config import IDLE_MAX_MINUTES, Config, load_config
 from .diagnostics import Diagnostics
 from .feedback import Feedback
 from .journal import Journal
@@ -57,7 +57,7 @@ from .turnlog import TurnLog
 from .workspace import Workspace
 
 WEB_ROOT = Path(__file__).with_name("web")
-APPROVAL_TIMEOUT_S = 600
+APPROVAL_TIMEOUT_S = 30 * 60  # a card waits this long, then counts as a no
 POLL_STEP_S = 0.05
 
 
@@ -89,6 +89,8 @@ class Job:
         self.created_at = time.time()
         self.lock = threading.Lock()
         self.approval: Approval | None = None
+        self.stop = threading.Event()  # set by the user's Stop
+        self.committing = False  # the reply is being saved: too late to stop
 
     def emit(self, kind: str, **data: Any) -> dict:
         with self.lock:
@@ -102,16 +104,56 @@ class Job:
 
     def finish(self, status: str = "done", error: str = "") -> None:
         with self.lock:
+            if self.status != "running":
+                return  # already stopped: the worker's late finish is a no-op
             self.status = status
             self.error = error
         self.emit("done", status=status, error=error)
 
+    def cancel(self) -> bool:
+        """Stop the turn now, as far as the client can tell.
+
+        The worker thread may still be waiting on the model; it notices the
+        flag at its next check and throws the result away. Returns False when
+        the turn already finished or its reply is being saved.
+        """
+        with self.lock:
+            if self.status != "running" or self.committing:
+                return False
+            self.stop.set()
+            approval = self.approval
+            self.approval = None
+        if approval is not None:
+            approval.decide("no")  # a tool waiting for approval gives up
+        self.finish("cancelled")
+        return True
+
+    def commit(self) -> bool:
+        """Claim the right to save a reply. False if the user stopped first."""
+        with self.lock:
+            if self.stop.is_set():
+                return False
+            self.committing = True
+            return True
+
     def ask(self, name: str, risk: str, args: dict) -> Approval:
         approval = Approval(name, risk, args)
         with self.lock:
+            if self.stop.is_set():
+                approval.decide("no")  # stopped: never show a card for a dead turn
+                return approval
             self.approval = approval
         self.emit("approval", name=name, risk=risk, args=args)
         return approval
+
+    def expire(self, approval: Approval) -> None:
+        """Nobody answered in time: take the card down and say why."""
+        with self.lock:
+            if self.approval is not approval:
+                return
+            self.approval = None
+        approval.decide("no")
+        self.emit("approval_done", decision="expired")
 
     def answer(self, decision: str) -> bool:
         with self.lock:
@@ -142,7 +184,10 @@ class Service:
         self.sessions = SessionStore(cfg.server.sessions)
         self.profile = self._profile or Profile(cfg.root / "User.md")
         self.feedback = Feedback(
-            cfg.feedback.directory, cfg.feedback.webhook, fmt=cfg.feedback.format
+            cfg.feedback.directory,
+            cfg.feedback.webhook,
+            fmt=cfg.feedback.format,
+            issues=cfg.feedback.issues,
         )
         self.router = Router(cfg.router, cfg.models, self.brain)
         self.normalizer = Normalizer(cfg.root / "terms.txt")
@@ -457,6 +502,21 @@ class Service:
         thread.start()
         return job
 
+    def cancel(self, session_id: str) -> dict:
+        """The Stop button / double Esc: end the session's running turn."""
+        job = self.active.get(session_id)
+        if job is None:
+            return {"stopped": False, "job": ""}
+        return {"stopped": job.cancel(), "job": job.id}
+
+    def _stopped(self, session_id: str, via: str) -> None:
+        """Record a stopped turn: the question stays, the answer says it was cut off."""
+        conv = self.conversations.get(session_id)
+        persona = conv.hub.current.key if conv is not None else ""
+        self.sessions.add_message(session_id, "assistant", STOPPED_REPLY, persona, via)
+        if conv is not None:
+            self.sessions.set_digest(session_id, conv.digest)
+
     def retry(self, session_id: str) -> Job:
         """Replace the newest reply by re-running the user turn that earned it."""
         if self.sessions.get(session_id) is None:
@@ -552,6 +612,7 @@ class Service:
             self.active[session_id] = job
             try:
                 job.emit("status", text="thinking")
+                conv.cancelled = job.stop.is_set
                 turn = self.sessions.user_turn_for(session_id, 1 << 62)
                 report = conv.retry(text, turn_key=turn)
                 if report is None:
@@ -559,6 +620,8 @@ class Service:
                     return
                 self._save_report(conv, session_id, job, report, "retry")
                 job.finish("done")
+            except TurnCancelled:
+                self._stopped(session_id, "retry")
             except BrainError as exc:
                 job.finish("error", str(exc))
             except Exception as exc:
@@ -571,6 +634,8 @@ class Service:
             self.active[session_id] = job
             try:
                 self._turn(session_id, job, text, via)
+            except TurnCancelled:
+                self._stopped(session_id, via)
             except BrainError as exc:
                 job.finish("error", str(exc))
             except Exception as exc:  # never leave a job running forever
@@ -610,11 +675,19 @@ class Service:
             self.sessions.set_mode(session_id, prepared.command_mode)
             job.emit("mode", mode=prepared.command_mode)
         job.emit("status", text="thinking")
+        conv.cancelled = job.stop.is_set
         report = conv.send(prepared, via, turn_key=saved["id"])
         self._save_report(conv, session_id, job, report, via)
         job.finish("done")
 
     def _save_report(self, conv, session_id: str, job: Job, report, via: str) -> None:
+        if not job.commit():
+            # Stopped after the model answered but before it was saved. The
+            # conversation already holds the reply; swap it for the marker so
+            # memory and the database agree.
+            if conv.messages and conv.messages[-1].get("role") == "assistant":
+                conv.messages[-1] = {"role": "assistant", "content": STOPPED_REPLY}
+            raise TurnCancelled()
         self.sessions.add_message(
             session_id,
             "assistant",
@@ -700,6 +773,7 @@ class Service:
             return "no"
         approval = job.ask(name, risk, args)
         if not approval.event.wait(APPROVAL_TIMEOUT_S):
+            job.expire(approval)
             return "no"
         return approval.answer
 
@@ -766,11 +840,13 @@ class Service:
                 "silence_floor": cfg.voice.silence_floor,
             },
             "modes": {"current": cfg.tools.mode, "labels": modes.LABELS},
+            "ui": {"idle_minutes": cfg.ui.idle_minutes},
             "safety": cfg.safety.as_view(),
             "feedback": {
                 "webhook": bool(cfg.feedback.webhook),
                 "format": cfg.feedback.format,
                 "pending": len(self.feedback.pending()),
+                "issues": bool(cfg.feedback.issues),
             },
             "paths": {
                 "config": str(self.config_path()),
@@ -856,6 +932,22 @@ class Service:
             self.reload()
         return self.settings_view()
 
+    def save_ui(self, data: dict) -> dict:
+        """Window preferences from the Settings sheet (the sleep screen)."""
+        values: dict = {}
+        if "idle_minutes" in data:
+            try:
+                minutes = int(data.get("idle_minutes"))
+            except (TypeError, ValueError):
+                raise ValueError("idle_minutes must be a whole number") from None
+            if not 0 <= minutes <= IDLE_MAX_MINUTES:
+                raise ValueError(f"idle_minutes must be 0 (off) to {IDLE_MAX_MINUTES}")
+            values["idle_minutes"] = minutes
+        if values:
+            set_table(self.config_path(), "ui", values)
+            self.reload()
+        return self.settings_view()
+
     def probe(self, name: str) -> dict:
         if name not in self.cfg.providers:
             raise KeyError(name)
@@ -913,6 +1005,25 @@ class Service:
             context=clean_context,
             version=str(data.get("version") or "") or __version__,
         )
+
+    def open_issue(self, data: dict) -> dict:
+        """Open a pre-filled GitHub issue in the desktop browser.
+
+        Only a URL this server built from `[feedback] issues` is opened, so a
+        page cannot use this to launch an arbitrary address.
+        """
+        url = str(data.get("url") or "")
+        repo = self.cfg.feedback.issues.strip().removesuffix(".git").rstrip("/")
+        if not repo or not url.startswith(repo + "/issues/new?"):
+            raise ValueError("not this build's issue link")
+        import webbrowser
+
+        opened = False
+        try:
+            opened = bool(webbrowser.open(url))
+        except Exception:
+            opened = False
+        return {"opened": opened, "url": url}
 
     def flush_feedback(self) -> dict:
         """Retry every note on disk that never reached the webhook."""
@@ -1025,9 +1136,32 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return parsed.netloc == host
 
+    _LOOPBACK = {"localhost", "127.0.0.1", "::1"}
+
+    def _host_ok(self) -> bool:
+        """Refuse requests addressed to a name other than this machine.
+
+        Without this a web page could use DNS rebinding to point its own
+        domain at 127.0.0.1 and drive the API (Origin would match Host).
+        """
+        raw = (self.headers.get("Host") or "").strip().lower()
+        if not raw:
+            return True  # HTTP/1.0 clients and the tests
+        if raw.startswith("["):
+            name = raw[1:].split("]", 1)[0]
+        else:
+            name = raw.rsplit(":", 1)[0] if raw.count(":") == 1 else raw
+        if name in self._LOOPBACK or name.endswith(".localhost"):
+            return True
+        bound = str(self.server.server_address[0]).lower()
+        return bool(bound) and bound not in {"0.0.0.0", "::"} and name == bound
+
     # -- routes ---------------------------------------------------------
 
     def do_GET(self) -> None:
+        if not self._host_ok():
+            self._error(403, "unexpected Host header")
+            return
         parsed = urlparse(self.path)
         path = parsed.path
         query = parse_qs(parsed.query)
@@ -1058,6 +1192,9 @@ class Handler(BaseHTTPRequestHandler):
         self._write("DELETE")
 
     def _write(self, method: str) -> None:
+        if not self._host_ok():
+            self._error(403, "unexpected Host header")
+            return
         if not self._same_origin():
             self._error(403, "cross-origin write refused")
             return
@@ -1279,6 +1416,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/settings/models" and method == "POST":
             self._json(service.save_models(self._body()))
             return
+        if path == "/api/settings/ui" and method == "POST":
+            self._json(service.save_ui(self._body()))
+            return
         if path == "/api/settings/safety" and method == "POST":
             self._json(service.save_safety(self._body()))
             return
@@ -1336,6 +1476,10 @@ class Handler(BaseHTTPRequestHandler):
             job = service.finish(match.group(1))
             self._json({"job": job.id}, 202)
             return
+        match = re.fullmatch(r"/api/sessions/([\w-]+)/cancel", path)
+        if match and method == "POST":
+            self._json(service.cancel(match.group(1)))
+            return
         match = re.fullmatch(r"/api/sessions/([\w-]+)/retry", path)
         if match and method == "POST":
             job = service.retry(match.group(1))
@@ -1367,6 +1511,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/feedback" and method == "POST":
             self._json(service.leave_feedback(self._body()))
             return
+        if path == "/api/feedback/issue" and method == "POST":
+            self._json(service.open_issue(self._body()))
+            return
         if path == "/api/feedback/flush" and method == "POST":
             self._json(service.flush_feedback())
             return
@@ -1387,7 +1534,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _static(self, path: str) -> None:
         name = "index.html" if path in {"", "/"} else unquote(path.lstrip("/"))
-        if "/" in name or name.startswith("."):
+        if "/" in name or "\\" in name or name.startswith("."):
             self._error(404, "not found")
             return
         target = WEB_ROOT / name
@@ -1426,6 +1573,7 @@ REMOTE_GET = [
 REMOTE_WRITE = [
     ("POST", r"/api/sessions"),
     ("POST", r"/api/sessions/[\w-]+/messages"),
+    ("POST", r"/api/sessions/[\w-]+/cancel"),
     ("POST", r"/api/jobs/[\w-]+/approval"),
 ]
 REMOTE_STATIC = {"mobile.html", "mobile.js", "mobile.css", "md.js", "orb.js"}
@@ -1433,6 +1581,9 @@ REMOTE_STATIC = {"mobile.html", "mobile.js", "mobile.css", "md.js", "orb.js"}
 
 class RemoteHandler(Handler):
     """The LAN-facing handler: a mobile page, and the API behind a device token."""
+
+    def _host_ok(self) -> bool:
+        return True  # reached over the LAN by address; every call needs a device token
 
     def _device(self) -> dict | None:
         header = self.headers.get("Authorization") or ""

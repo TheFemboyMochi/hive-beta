@@ -664,6 +664,57 @@ button, textarea, input { font: inherit; color: inherit; }
 
 #send:hover { border-color: var(--amber-soft); color: var(--amber); }
 #send:disabled { opacity: 0.35; cursor: default; }
+#send.stop { border-color: var(--danger); color: var(--danger); }
+#send.stop:hover { background: var(--raise-2); color: var(--danger); }
+
+/* messages typed while a reply runs */
+.queue {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 0 6px;
+}
+.queued {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px dashed var(--line);
+  border-radius: 7px;
+  padding: 3px 4px 3px 9px;
+  font-size: 12.5px;
+}
+.queued-label {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: var(--faint);
+  min-width: 26px;
+}
+.queued-text {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  background: none;
+  border: 0;
+  color: var(--text);
+  cursor: text;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 2px 0;
+  font: inherit;
+}
+.queued-drop {
+  background: none;
+  border: 0;
+  color: var(--faint);
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  padding: 2px 6px;
+}
+.queued-drop:hover { color: var(--danger); }
+.turn.stopped .body { color: var(--faint); font-style: italic; }
 
 .hint {
   display: flex;
@@ -1668,3 +1719,14 @@ button, textarea, input { font: inherit; color: inherit; }
   color: var(--amber);
   padding: 8px 0 2px;
 }
+
+/* settings: a plain on/off line */
+label.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  cursor: pointer;
+}
+label.check input { accent-color: var(--amber-soft); }

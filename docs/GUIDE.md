@@ -26,15 +26,16 @@ make test           # unittest suite, no network
 
 - `config.toml`: identity, brain endpoint, model roles, router mode, personas, memory,
   diary, server bind/port, voice, logging.
-- `.env`: `RUNCOMPUTER_API_KEY`. Never committed (`API_KEY` is in `.gitignore`).
+- `.env`: `RUNCOMPUTER_API_KEY`, `100MILIONSEEK_API_KEY`. Never committed (`API_KEY` is in `.gitignore`).
 
-Model roles in `[models]`:
+Model roles in `[models]`. A name written `provider/model` picks that provider; a plain
+name uses `default_provider`:
 
 | Role | What it does | Default |
 |---|---|---|
-| `reasoner` | answers normal turns | `deepseek-v4.1-flash-1017` |
-| `router` | classifies unusual turns in `auto`/`model` mode | `deepseek-v4.1-flash-1017` |
-| `coder` | code, debugging, refactoring, scripts | empty: RunComputer dropped Kimi from the free tier |
+| `reasoner` | answers normal turns | `100milionseek/deepseek-v4.1-flash-free` |
+| `router` | classifies unusual turns in `auto`/`model` mode | `100milionseek/deepseek-v4.1-flash-free` |
+| `coder` | code, debugging, refactoring, scripts | empty, falls back to the reasoner |
 | `subagent` | complex non-code turns | empty, set to Claude when you get it |
 
 `[router] mode`:
@@ -246,7 +247,9 @@ can bring over. Nothing changes until you tick items and press import:
 - OpenCode providers with a `baseURL`. Keys go to `.env`, never config.toml.
 - Claude Code's `ANTHROPIC_BASE_URL` as an Anthropic provider.
 - custom slash commands, copied to `~/.config/hive/commands`.
-- `~/.claude/CLAUDE.md`, as `~/.config/hive/AGENTS.md`.
+- `~/.claude/CLAUDE.md` or `~/.config/opencode/AGENTS.md`, as `~/.config/hive/AGENTS.md`.
+  Hive never reads another tool's global file on its own: OpenCode's is often a
+  whole persona, and it would sit on top of Hive's.
 - Claude Code `Bash(...)` allow and deny rules, as Safety shell patterns.
 
 Items already in Hive are marked and skipped, so importing twice is harmless.

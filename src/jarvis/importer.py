@@ -327,11 +327,27 @@ def scan(config_path: Path, workdir: Path | None = None) -> list[Item]:
                 name="global instructions",
                 detail=_shorten(claude_md),
                 status="exists" if exists else "new",
-                note="becomes ~/.config/hive/AGENTS.md" + (
-                    " (Hive reads ~/.config/opencode/AGENTS.md until then)"
-                    if (HOME / ".config" / "opencode" / "AGENTS.md").is_file() else ""
-                ),
+                note="becomes ~/.config/hive/AGENTS.md, replacing any you have",
                 data={"path": str(claude_md)},
+            )
+        )
+
+    opencode_md = HOME / ".config" / "opencode" / "AGENTS.md"
+    if opencode_md.is_file():
+        exists = HIVE_AGENTS.expanduser().is_file()
+        add(
+            Item(
+                id="opencode:instructions:global",
+                source="opencode",
+                kind="instructions",
+                name="global instructions",
+                detail=_shorten(opencode_md),
+                status="exists" if exists else "new",
+                note=(
+                    "becomes ~/.config/hive/AGENTS.md, replacing any you have. "
+                    "It joins every Hive session's prompt, on top of the persona"
+                ),
+                data={"path": str(opencode_md)},
             )
         )
     return items

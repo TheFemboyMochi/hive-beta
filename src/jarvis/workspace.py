@@ -20,10 +20,11 @@ from typing import Callable
 
 # Checked per directory, first hit wins, so a repo with both files is read once.
 INSTRUCTION_NAMES = ("AGENTS.md", "CLAUDE.md", "HIVE.md")
-GLOBAL_INSTRUCTIONS = (
-    Path("~/.config/hive/AGENTS.md"),
-    Path("~/.config/opencode/AGENTS.md"),
-)
+# Only Hive's own global file. Another tool's global file (OpenCode's
+# ~/.config/opencode/AGENTS.md) is often a whole persona of its own, and
+# reading it silently stacked that persona on top of Hive's. Settings, Import
+# copies it here when someone really wants it.
+GLOBAL_INSTRUCTIONS = (Path("~/.config/hive/AGENTS.md"),)
 MAX_INSTRUCTION_CHARS = 16_000
 
 

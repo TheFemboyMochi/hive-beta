@@ -152,7 +152,7 @@
     }
 
     resize() {
-      const dpr = Math.min(window.deviceMuseRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const box = this.size || Math.min(this.canvas.clientWidth, this.canvas.clientHeight) || 120;
       const px = Math.round(box * dpr);
       if (this.canvas.width !== px || this.canvas.height !== px) {

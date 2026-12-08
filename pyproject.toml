@@ -1,6 +1,6 @@
 [project]
 name = "jarvis"
-version = "0.7.0"
+version = "0.8.0"
 description = "A personal voice assistant. M0: text loop, one tool, router."
 requires-python = ">=3.12"
 dependencies = [

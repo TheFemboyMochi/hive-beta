@@ -36,9 +36,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "mode",
         nargs="?",
-        choices=["run", "serve", "window"],
+        choices=["run", "serve", "window", "update"],
         default="run",
-        help="run the terminal (default), serve in a browser, or open the app window",
+        help=(
+            "run the terminal (default), serve in a browser, open the app window, "
+            "or update Hive to the newest version"
+        ),
     )
     parser.add_argument("--text", action="store_true", help="text only (default)")
     parser.add_argument(
@@ -56,6 +59,19 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--version", action="version", version=f"jarvis {__version__}")
     args = parser.parse_args(argv)
+
+    if args.mode == "update":
+        # Runs even when config.toml is broken: a fix may be in the update.
+        from pathlib import Path
+
+        from .update import run as run_update
+
+        root = Path(__file__).resolve().parents[2]
+        try:
+            repo = load_config().feedback.issues
+        except Exception:
+            repo = ""
+        return run_update(root, repo)
 
     cfg = load_config()
     if args.dir:

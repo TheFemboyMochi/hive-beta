@@ -29,6 +29,7 @@ import fnmatch
 import os
 import re
 import sys
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
@@ -145,6 +146,11 @@ class Guard:
     protected_paths: tuple[str, ...] = ()
     workspace: Any = None  # the session Workspace, for workdir and relative paths
     roots: tuple[Path, ...] = ()
+    # Tools in one round run in parallel. Only one approval is put to the user
+    # at a time, so two cards never fight over the same answer slot.
+    _ask_lock: threading.Lock = field(
+        default_factory=threading.Lock, init=False, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         if self.ask is None:
@@ -282,13 +288,17 @@ class Guard:
                 Decision(False, "needs approval, but this session is not interactive"),
             )
 
-        try:
-            answer = str(self.ask(skill.name, what, args) or NO).strip().lower()
-        except (EOFError, KeyboardInterrupt):
-            answer = NO
-        except Exception as exc:  # a broken prompter must fail closed
-            answer = NO
-            print(f"  [approval] prompt failed: {exc}")
+        with self._ask_lock:
+            # An "always" given while this call waited its turn covers it too.
+            if remember and memory_key in self.session:
+                return self._record(skill, args, Decision(True, "approved for this session"))
+            try:
+                answer = str(self.ask(skill.name, what, args) or NO).strip().lower()
+            except (EOFError, KeyboardInterrupt):
+                answer = NO
+            except Exception as exc:  # a broken prompter must fail closed
+                answer = NO
+                print(f"  [approval] prompt failed: {exc}")
 
         if answer in {"a", "always", "all", "yes always"}:
             if remember:

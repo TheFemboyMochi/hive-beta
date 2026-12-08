@@ -82,6 +82,17 @@ class ImporterTest(unittest.TestCase):
         # The scan never shows a key.
         self.assertNotIn("sk-secret", json.dumps([i.view() for i in items.values()]))
 
+    def test_opencode_global_instructions_are_offered_not_read(self):
+        oc = self.home / ".config" / "opencode" / "AGENTS.md"
+        oc.write_text("OpenCode rules\n")
+        items = self.by_id()
+        item = items["opencode:instructions:global"]
+        self.assertEqual(item.kind, "instructions")
+        results = importer.apply([item.id], self.config, self.env)
+        self.assertTrue(results[0]["ok"], results)
+        hive = self.home / ".config" / "hive" / "AGENTS.md"
+        self.assertEqual(hive.read_text(), "OpenCode rules\n")
+
     def test_apply_writes_everything_and_is_idempotent(self):
         ids = [i.id for i in importer.scan(self.config) if i.status == "new"]
         results = importer.apply(ids, self.config, self.env)

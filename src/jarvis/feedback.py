@@ -22,7 +22,7 @@ import json
 import secrets
 from datetime import datetime, timezone
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
 
 from . import __version__
@@ -88,6 +88,37 @@ def format_request(
     )
 
 
+# GitHub answers 414 past roughly 8k of URL; leave room for the title and host.
+ISSUE_BODY_MAX = 6000
+
+
+def issue_url(repo: str, note: dict) -> str:
+    """A pre-filled "new issue" link on a GitHub repo, or "" if `repo` is not one.
+
+    This is the no-secret path: a public build cannot carry a webhook safely,
+    but anyone can open a link. The tester reviews it and presses submit.
+    """
+    parsed = urlparse(str(repo or "").strip())
+    if parsed.scheme != "https" or (parsed.hostname or "").lower() != "github.com":
+        return ""
+    parts = [p for p in parsed.path.split("/") if p]
+    if len(parts) < 2:
+        return ""
+    owner, name = parts[0], parts[1].removesuffix(".git")
+    text = str(note.get("text") or "").strip()
+    first = text.splitlines()[0] if text else "feedback"
+    title = f"Feedback: {first[:80]}"
+    lines = [text[:ISSUE_BODY_MAX], "", "---", f"version {note.get('version', VERSION)}"]
+    context = note.get("context") or {}
+    for key in ("mode", "persona", "page"):
+        if context.get(key):
+            lines.append(f"{key}: {context[key]}")
+    if note.get("contact"):
+        lines.append(f"contact: {note['contact']}")
+    query = urlencode({"title": title, "body": "\n".join(lines), "labels": "feedback"})
+    return f"https://github.com/{owner}/{name}/issues/new?{query}"
+
+
 class Feedback:
     def __init__(
         self,
@@ -95,11 +126,13 @@ class Feedback:
         webhook: str = "",
         timeout_s: float = 6.0,
         fmt: str = "auto",
+        issues: str = "",
     ):
         self.directory = Path(directory)
         self.webhook = str(webhook or "").strip()
         self.timeout_s = timeout_s
         self.fmt = fmt if fmt in FORMATS else "auto"
+        self.issues = str(issues or "").strip()
 
     @property
     def target(self) -> str:
@@ -161,6 +194,7 @@ class Feedback:
             "webhook": bool(self.webhook),
             "format": self.target,
             "error": error,
+            "issue_url": "" if sent else issue_url(self.issues, note),
         }
 
     def pending(self) -> list[Path]:
@@ -207,4 +241,4 @@ class Feedback:
         }
 
 
-__all__ = ["Feedback", "FORMATS", "MAX_TEXT", "VERSION", "format_request"]
+__all__ = ["Feedback", "FORMATS", "MAX_TEXT", "VERSION", "format_request", "issue_url"]

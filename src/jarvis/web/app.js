@@ -23,7 +23,18 @@ const state = {
   model: "",
   models: null,
   orbMood: "idle",
+  queue: [], // messages typed while a turn runs; sent one by one after it
+  escAt: 0, // first Esc of a double Esc
+  stopping: false,
+  idleMinutes: 5, // [ui] idle_minutes; 0 = never sleep
+  lastActivity: Date.now(),
+  asleep: false, // the presence screen was opened by the idle timer
 };
+
+// What a stopped turn leaves in the thread. Matches the server's marker, so a
+// reloaded session shows the same line.
+const STOPPED_TEXT = "(stopped by the user before answering)";
+const ESC_WINDOW_MS = 1500;
 
 const body = document.body;
 const thread = $("#thread");
@@ -238,6 +249,38 @@ function flashMood(mood, ms = 1600) {
   moodTimer = setTimeout(() => setMood(state.busy ? "thinking" : mic.on ? "listening" : "idle"), ms);
 }
 
+/* -- sleep screen ------------------------------------------------------ */
+
+// Untouched for [ui] idle_minutes, the window shows the presence screen, like a
+// screen saver. Never while a reply runs or the mic is on: watching a long
+// answer is not being away.
+function noteActivity() {
+  state.lastActivity = Date.now();
+}
+
+function checkIdle() {
+  if (!state.idleMinutes || state.asleep || state.busy || mic.on) return;
+  if (!$("#presence").hidden) return;
+  if (Date.now() - state.lastActivity < state.idleMinutes * 60000) return;
+  state.asleep = true;
+  openPresence();
+}
+
+function wake(focusInput = true) {
+  if (!state.asleep) return;
+  state.asleep = false;
+  noteActivity();
+  closePresence();
+  if (focusInput) input.focus();
+}
+
+function startIdleWatch() {
+  for (const kind of ["mousemove", "mousedown", "keydown", "wheel", "touchstart"]) {
+    window.addEventListener(kind, noteActivity, { passive: true, capture: true });
+  }
+  setInterval(checkIdle, 10000);
+}
+
 function openPresence() {
   const panel = $("#presence");
   panel.hidden = false;
@@ -248,6 +291,7 @@ function openPresence() {
 
 function closePresence() {
   $("#presence").hidden = true;
+  state.asleep = false;
 }
 
 /* -- render: thread ---------------------------------------------------- */
@@ -819,7 +863,9 @@ function setMode(mode, persist = true) {
 
 function setBusy(busy) {
   state.busy = busy;
-  sendBtn.disabled = busy;
+  if (!busy) state.stopping = false;
+  noteActivity(); // the idle clock starts when the reply ends, not when it was asked
+  updateSendButton();
   $("#new-session").disabled = busy;
   $("#mic").disabled = busy;
   const presenceMic = $("#presence-mic");
@@ -877,23 +923,153 @@ function autoGrow() {
   input.style.height = Math.min(input.scrollHeight, 190) + "px";
 }
 
-async function send() {
-  const text = input.value.trim();
-  if (!text || state.busy || !state.sessionId) return;
+// One button, three jobs: Send when idle; while a turn runs, Queue when there
+// is text and Stop when there is none.
+function updateSendButton() {
+  const typed = input.value.trim().length > 0;
+  sendBtn.disabled = state.busy && !typed && state.stopping;
+  sendBtn.classList.toggle("stop", state.busy && !typed);
+  if (!state.busy) {
+    sendBtn.textContent = "Send";
+    sendBtn.title = "Send (Enter)";
+  } else if (typed) {
+    sendBtn.textContent = "Queue";
+    sendBtn.title = "Send this after the current reply (Enter)";
+  } else {
+    sendBtn.textContent = state.stopping ? "Stopping" : "Stop";
+    sendBtn.title = "Stop the reply (Esc twice)";
+  }
+  const keys = $("#hint-keys");
+  if (keys) {
+    keys.textContent = state.busy
+      ? "Enter queues, Esc twice stops."
+      : state.queue.length
+        ? "Enter sends, or sends the next queued message when the box is empty."
+        : "Enter sends, Shift+Enter breaks the line.";
+  }
+}
+
+function renderQueue() {
+  const box = $("#queue");
+  if (!box) return;
+  clear(box);
+  box.hidden = !state.queue.length;
+  for (const [index, text] of state.queue.entries()) {
+    const row = el("div", "queued");
+    row.appendChild(el("span", "queued-label", index === 0 ? "next" : `${index + 1}`));
+    const body = el("button", "queued-text", text);
+    body.type = "button";
+    body.title = "Edit: move it back into the box";
+    body.addEventListener("click", () => {
+      state.queue.splice(index, 1);
+      if (input.value.trim()) state.queue.unshift(input.value.trim());
+      input.value = text;
+      autoGrow();
+      input.focus();
+      renderQueue();
+    });
+    const drop = el("button", "queued-drop", "×");
+    drop.type = "button";
+    drop.title = "Remove from the queue";
+    drop.addEventListener("click", () => {
+      state.queue.splice(index, 1);
+      renderQueue();
+    });
+    row.append(body, drop);
+    box.appendChild(row);
+  }
+  updateSendButton();
+}
+
+function enqueue(text) {
+  state.queue.push(text);
+  input.value = "";
+  autoGrow();
+  input.focus();
+  renderQueue();
+}
+
+// After a turn ends: send the next queued message, unless the turn was
+// stopped or failed. Then the queue waits, so a stop really stops.
+function drainQueue(status) {
+  if (!state.queue.length || state.busy) return;
+  if (status !== "done") {
+    toast(`${state.queue.length} queued message${state.queue.length === 1 ? "" : "s"} waiting. Enter on an empty box sends the next.`);
+    return;
+  }
+  const next = state.queue.shift();
+  renderQueue();
+  send(next);
+}
+
+async function stopTurn() {
+  if (!state.busy || !state.sessionId || state.stopping) return;
+  state.stopping = true;
+  updateSendButton();
+  setStatus("stopping", "working");
+  try {
+    const data = await api(`/api/sessions/${state.sessionId}/cancel`, { method: "POST", body: {} });
+    if (!data.stopped) {
+      // Finished (or saving its reply) before the stop landed.
+      state.stopping = false;
+      updateSendButton();
+    }
+  } catch (err) {
+    state.stopping = false;
+    updateSendButton();
+    toast(`could not stop: ${err.message}`);
+  }
+}
+
+function onEscape() {
+  if (!state.busy) return false;
+  const now = Date.now();
+  if (now - state.escAt < ESC_WINDOW_MS) {
+    state.escAt = 0;
+    stopTurn();
+  } else {
+    state.escAt = now;
+    toast("press Esc again to stop");
+  }
+  return true;
+}
+
+async function send(queued) {
+  const fromQueue = typeof queued === "string";
+  let text = fromQueue ? queued : input.value.trim();
+  if (!state.sessionId) return;
+  if (state.busy) {
+    if (fromQueue) {
+      state.queue.unshift(text);
+      renderQueue();
+    } else if (text) enqueue(text);
+    else stopTurn();
+    return;
+  }
+  if (!text && state.queue.length) {
+    text = state.queue.shift();
+    renderQueue();
+    return send(text);
+  }
+  if (!text) return;
   // Session commands run here; every other /name goes to the server, which
   // expands custom commands (/init, /review, .hive/commands/*.md).
   const local = text.match(/^\/(undo|compact|cd|changes|todo)\b\s*(.*)$/s);
   if (local) {
-    input.value = "";
-    autoGrow();
+    if (!fromQueue) {
+      input.value = "";
+      autoGrow();
+    }
     const [, name, arg] = local;
     if (name === "undo") return undoLast();
     if (name === "compact") return compactNow();
     if (name === "cd") return arg.trim() ? changeWorkdir(arg.trim()) : toast(state.workdir);
     return selectTab("work");
   }
-  input.value = "";
-  autoGrow();
+  if (!fromQueue) {
+    input.value = "";
+    autoGrow();
+  }
   input.focus();
   state.trail = [];
   state.trailOpen = false;
@@ -962,6 +1138,12 @@ async function poll(jobId, optimistic) {
   }
   if (state.job === jobId) state.job = null;
   setBusy(false);
+  if (last && last.status === "cancelled") {
+    showStopped(optimistic);
+    await loadSessions();
+    drainQueue("cancelled");
+    return;
+  }
   if (optimistic && optimistic.dataset.pending) {
     // A persona-only line ("@name") switches voice and stores nothing.
     optimistic.remove();
@@ -976,6 +1158,24 @@ async function poll(jobId, optimistic) {
     setStatus("");
   }
   await loadSessions();
+  drainQueue(last ? last.status : "error");
+}
+
+function showStopped(optimistic) {
+  // The question was asked, so it stays, even if the server had not echoed it.
+  if (optimistic) delete optimistic.dataset.pending;
+  markApproval();
+  hideTrail();
+  const inner = thread.querySelector(".thread-inner");
+  if (inner) {
+    const old = inner.querySelector(".turn.assistant.retrying");
+    if (old) old.remove();
+    const turn = makeTurn({ role: "assistant", text: STOPPED_TEXT, persona: state.persona });
+    turn.classList.add("stopped");
+    inner.appendChild(turn);
+    scrollDown();
+  }
+  setStatus("stopped");
 }
 
 function handleEvent(event, jobId, optimistic) {
@@ -1000,10 +1200,11 @@ function handleEvent(event, jobId, optimistic) {
       toast(`now speaking as ${event.name}`);
       break;
     case "approval":
+      wake(false); // a question for the user should not wait behind the sleep screen
       renderApproval(event, jobId);
       break;
     case "approval_done":
-      markApproval();
+      markApproval(event.decision);
       break;
     case "reply": {
       const inner = thread.querySelector(".thread-inner");
@@ -1078,9 +1279,19 @@ function renderApproval(event, jobId) {
         body: { decision },
       });
       card.classList.add("answered");
-      card.appendChild(el("span", "verdict", `you said ${decision}`));
+      // The job poll may have marked it already with the same answer.
+      if (!card.querySelector(".verdict")) {
+        card.appendChild(el("span", "verdict", APPROVAL_VERDICT[decision] || `you said ${decision}`));
+      }
     } catch (err) {
-      setStatus(err.message, "error");
+      if (/not waiting/.test(err.message)) {
+        // Already answered, timed out, or the turn ended: retire the card.
+        card.classList.add("answered");
+        card.appendChild(el("span", "verdict", "this request is no longer waiting"));
+      } else {
+        for (const button of row.querySelectorAll("button")) button.disabled = false;
+        setStatus(err.message, "error");
+      }
     }
   };
   for (const [label, decision, cls] of [
@@ -1097,10 +1308,23 @@ function renderApproval(event, jobId) {
   card.scrollIntoView({ block: "nearest" });
 }
 
-function markApproval() {
+const APPROVAL_VERDICT = {
+  yes: "allowed once",
+  always: "allowed for this session",
+  no: "denied",
+  expired: "nobody answered in time, so it was denied",
+};
+
+function markApproval(decision) {
   const cards = thread.querySelectorAll(".approval:not(.answered)");
   const card = cards[cards.length - 1];
-  if (card) card.classList.add("answered");
+  if (!card) return;
+  card.classList.add("answered");
+  // Answered elsewhere (the phone) or timed out: say what happened.
+  for (const button of card.querySelectorAll("button")) button.disabled = true;
+  if (decision && !card.querySelector(".verdict")) {
+    card.appendChild(el("span", "verdict", APPROVAL_VERDICT[decision] || `you said ${decision}`));
+  }
 }
 
 /* -- panel ------------------------------------------------------------- */
@@ -1531,6 +1755,7 @@ function renderSheet() {
   else if (sheet.pane === "import") renderImportPane(body);
   else if (sheet.pane === "phone") renderPhonePane(body);
   else if (sheet.pane === "feedback") renderFeedbackPane(body);
+  else if (sheet.pane === "window") renderWindowPane(body);
   else renderVoicePane(body);
 }
 
@@ -2115,6 +2340,97 @@ function renderProfilePane(body) {
   });
 }
 
+// No webhook, or it failed: hand the note to GitHub instead. The server opens
+// the browser (an app window cannot always open one itself), and the link stays
+// on screen in case it could not.
+function offerIssue(status, url) {
+  const line = el("p", "hintline", "");
+  const open = el("button", "act primary", "post it as a GitHub issue");
+  open.type = "button";
+  const link = el("a", "", "or open the link yourself");
+  link.href = url;
+  link.target = "_blank";
+  link.rel = "noopener";
+  open.addEventListener("click", async () => {
+    open.disabled = true;
+    try {
+      const data = await api("/api/feedback/issue", { method: "POST", body: { url } });
+      line.textContent = data.opened
+        ? "opened in your browser. press Submit new issue there to send it."
+        : "could not open a browser here. use the link below.";
+    } catch (err) {
+      line.textContent = err.message;
+    } finally {
+      open.disabled = false;
+    }
+  });
+  status.after(open, line, link);
+}
+
+function renderWindowPane(body) {
+  const current = (state.settings && state.settings.ui && state.settings.ui.idle_minutes) ?? state.idleMinutes;
+  body.appendChild(
+    el(
+      "p",
+      "lede",
+      "Leave the window alone for a while and it goes to the sleep screen: the orb and the persona, standing by. Any key or back to chat wakes it. It never sleeps while a reply is running or the mic is on."
+    )
+  );
+  body.appendChild(el("h2", null, "Sleep screen"));
+  const on = el("label", "check");
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.checked = current > 0;
+  on.append(box, document.createTextNode(" go to sleep when idle"));
+  body.appendChild(on);
+  const minutes = field("Minutes untouched", current > 0 ? current : 5, {
+    type: "number",
+    hint: "1 to 240. Saved to [ui] idle_minutes in config.toml.",
+  });
+  minutes.input.min = "1";
+  minutes.input.max = "240";
+  minutes.input.step = "1";
+  minutes.input.disabled = !box.checked;
+  box.addEventListener("change", () => {
+    minutes.input.disabled = !box.checked;
+  });
+  body.appendChild(minutes.wrap);
+
+  const status = el("p", "hintline", "");
+  const acts = el("div", "acts");
+  const save = el("button", "act primary", "save");
+  save.type = "button";
+  const preview = el("button", "act", "try it now");
+  preview.type = "button";
+  preview.addEventListener("click", () => {
+    closeSettings();
+    state.asleep = true;
+    openPresence();
+  });
+  acts.append(save, preview);
+  body.append(acts, status);
+
+  save.addEventListener("click", async () => {
+    const value = box.checked ? Math.round(Number(minutes.input.value)) : 0;
+    if (box.checked && !(value >= 1 && value <= 240)) {
+      status.textContent = "pick 1 to 240 minutes.";
+      minutes.input.focus();
+      return;
+    }
+    save.disabled = true;
+    try {
+      state.settings = await api("/api/settings/ui", { method: "POST", body: { idle_minutes: value } });
+      state.idleMinutes = value;
+      noteActivity();
+      status.textContent = value ? `sleeps after ${value} minute${value === 1 ? "" : "s"} untouched.` : "sleep screen off.";
+    } catch (err) {
+      status.textContent = err.message;
+    } finally {
+      save.disabled = false;
+    }
+  });
+}
+
 function renderFeedbackPane(body) {
   body.appendChild(
     el(
@@ -2154,7 +2470,9 @@ function renderFeedbackPane(body) {
     "hintline",
     cos.webhook
       ? `Notes are saved in ${path} and sent to the maintainer over ${cos.format}.`
-      : `Notes land in ${path} on this machine only. Set [feedback] webhook in config.toml to send them to the maintainer.`
+      : cos.issues
+        ? `Notes are saved in ${path}. This build has no direct delivery, so sending opens a pre-filled GitHub issue for you to submit.`
+        : `Notes land in ${path} on this machine only. Set [feedback] webhook in config.toml to send them to the maintainer.`
   );
   body.appendChild(where);
 
@@ -2208,8 +2526,9 @@ function renderFeedbackPane(body) {
       status.textContent = data.sent
         ? "saved and sent to the maintainer. thank you."
         : data.webhook
-          ? `saved here, but it did not send: ${data.error || "unknown error"}. use resend when it works.`
+          ? `saved here, but it did not send: ${data.error || "unknown error"}.`
           : "saved here only. no webhook is set, so nothing left this machine.";
+      if (!data.sent && data.issue_url) offerIssue(status, data.issue_url);
       toast("feedback saved");
     } catch (err) {
       status.textContent = err.message;
@@ -2619,12 +2938,15 @@ function bind() {
   input.addEventListener("keydown", (ev) => {
     if (ev.key === "Enter" && !ev.shiftKey) {
       ev.preventDefault();
+      // Enter never stops a reply; only the Stop button or Esc twice do.
+      if (state.busy && !input.value.trim()) return;
       send();
     }
   });
   input.addEventListener("input", () => {
     state.via = "text";
     autoGrow();
+    updateSendButton();
   });
 
   micBtn.addEventListener("click", toggleMic);
@@ -2694,6 +3016,21 @@ function bind() {
       closePresence();
       return;
     }
+    if (state.asleep && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
+      // The key that wakes the window lands in the input box, not on the orb.
+      wake();
+      return;
+    }
+    // Esc twice stops a running reply. Other text fields (a rename box, the
+    // model filter) keep their own Esc.
+    if (ev.key === "Escape" && !ev.defaultPrevented) {
+      const field = ev.target;
+      const own = field && field !== input && (field.tagName === "INPUT" || field.tagName === "TEXTAREA");
+      if (!own && onEscape()) {
+        ev.preventDefault();
+        return;
+      }
+    }
     if ((ev.metaKey || ev.ctrlKey) && ev.key === ".") {
       ev.preventDefault();
       if ($("#presence").hidden) openPresence();
@@ -2716,6 +3053,13 @@ function bind() {
 
 async function boot() {
   bind();
+  startIdleWatch();
+  api("/api/settings")
+    .then((settings) => {
+      if (!state.settings) state.settings = settings;
+      if (settings.ui) state.idleMinutes = Number(settings.ui.idle_minutes) || 0;
+    })
+    .catch(() => {});
   try {
     const data = await api("/api/state");
     state.lastState = data;
@@ -2737,7 +3081,7 @@ async function boot() {
     if (location.hash.startsWith("#settings")) {
       const pane = location.hash.split("/")[1];
       await openSettings(
-        ["personas", "models", "profile", "safety", "voice", "import", "phone", "feedback"].includes(pane)
+        ["personas", "models", "profile", "safety", "voice", "window", "import", "phone", "feedback"].includes(pane)
           ? pane
           : "personas"
       );

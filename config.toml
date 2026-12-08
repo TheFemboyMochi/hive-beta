@@ -78,6 +78,7 @@ max_bytes = 5000000     # rotate at 5 MB instead of growing one file forever
 typewriter = true       # reveal replies quickly instead of dumping them whole
 typewriter_cps = 140    # letters per second. 140 reads as typing, 500 looks instant
 spinner = true          # animated dots while waiting on the model
+idle_minutes = 5        # untouched this long, the window goes to the sleep screen. 0 = never
 
 [voice]
 device = "default"      # PipeWire/PulseAudio default source
@@ -150,3 +151,18 @@ enabled = true
 dir = "data/feedback"
 webhook = ""
 format = "auto"          # auto, json, discord, ntfy
+# A GitHub repo URL. When a note is not delivered (no webhook, or it failed),
+# the Feedback pane offers a pre-filled "new issue" on this repo instead.
+issues = "https://github.com/TheFemboyMochi/hive-beta"
+
+# The phone app (Hive Remote). Off until you turn it on in Settings; it listens
+# on port 8778 on your network, and every call needs a phone you paired.
+[remote]
+enabled = false
+
+# Model endpoints, one table each. Settings, Models adds and edits them; the
+# key itself goes in .env under key_env, never here. [brain] base_url is the
+# fallback when there is no [providers] table at all.
+[providers.runcomputer]
+base_url = "https://api.runcomputer.cloud/v1"
+key_env = "RUNCOMPUTER_API_KEY"

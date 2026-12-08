@@ -1,7 +1,23 @@
 # Changelog
 
+## 0.8.0
+
+- **Update without starting over**: `update.cmd` (or `hive.cmd update`) on Windows, `./hive update` on Linux. A git clone runs `git pull`; an unzipped download fetches the newest code from the beta repo. Your `.env`, `config.toml`, memory (`data/`), `User.md`, `terms.txt` and personas are never overwritten. Close Hive first, then start it again afterwards.
+- Fixed: when the model asked for two approvals at once (two file writes in one step), the second card replaced the first. Answering one left the other saying "this job is not waiting for approval" while the hidden request sat for 10 minutes and then counted as a no. Approvals now come one at a time, and "always" covers the ones still waiting.
+- An approval card nobody answers now says so after 30 minutes (it counts as deny) instead of failing silently. Cards answered from the phone show the answer on the PC too.
+- Fixed: the window's server accepted requests addressed to any host name, so a web page could use DNS rebinding to reach Hive's API. It now only answers to localhost.
+- Fixed: a provider error in the middle of a turn (a 503 after a tool call) left half a tool exchange in the conversation; the next turn and Retry now start clean.
+- Fixed: `/img` in the terminal crashed every time.
+- Fixed: the orb was blurry on high-DPI screens in the beta build.
+- Token counts now include the final answer after a turn runs out of tool rounds.
+
 ## 0.7.0
 
+- **Stop a reply**: Esc twice, or the Send button (it turns into Stop while a reply runs). The question stays in the session and the answer reads "(stopped by the user before answering)", so the model knows next turn. No more tools run once you stop, and a Claude Code run is killed outright.
+- **Message queue**: type while a reply runs and Enter queues it; queued messages send one by one when the reply finishes. Click one to edit it, × to drop it. After a stop or an error the queue waits; Enter on an empty box sends the next.
+- **Feedback from downloaded copies**: a note that was not delivered can be posted as a pre-filled GitHub issue on the beta repo (`[feedback] issues`). No webhook ships in the public build.
+- Fixed: Hive read OpenCode's global `~/.config/opencode/AGENTS.md` into every session, so an OpenCode persona was stacked on top of Hive's own persona prompt. Only `~/.config/hive/AGENTS.md` (and the project's own AGENTS.md/CLAUDE.md) are read now; Settings, Import can copy the OpenCode file over if you want it.
+- **Sleep screen**: leave the window untouched for 5 minutes and it shows the presence screen, like a screen saver. Any key wakes it. Never while a reply runs or the mic is on, and an approval wakes it. Settings, Window changes the time or turns it off (`[ui] idle_minutes`, 0 = off).
 - **Windows**: `setup.cmd` and `hive.cmd`, an Edge/Chrome app window instead of GTK, PowerShell for the shell tool, UTF-8 mode, line-ending-safe file edits, and Windows-style risky commands always ask. Voice input stays Linux-only.
 - Claude Code (subscription) works for anyone with Claude Code installed, on Linux and Windows; *make default* runs all of Hive on it.
 - Fixed: the app window (`./hive`) never started the phone listener.

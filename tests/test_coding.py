@@ -59,6 +59,21 @@ class InstructionsTest(Base):
         self.assertLess(block.index("root rules"), block.index("project rules"))
         self.assertNotIn("ignored", block)
 
+    def test_only_hives_own_global_file_is_read_not_opencodes(self):
+        import os
+        from unittest import mock
+
+        home = self.root / "home"
+        (home / ".config" / "opencode").mkdir(parents=True)
+        (home / ".config" / "opencode" / "AGENTS.md").write_text("You are someone else.")
+        with mock.patch.dict(os.environ, {"HOME": str(home)}):
+            self.assertNotIn("someone else", instructions_block(self.project, stop=self.root))
+            (home / ".config" / "hive").mkdir(parents=True)
+            (home / ".config" / "hive" / "AGENTS.md").write_text("hive rules")
+            block = instructions_block(self.project, stop=self.root)
+        self.assertIn("hive rules", block)
+        self.assertNotIn("someone else", block)
+
     def test_claude_md_is_used_when_there_is_no_agents_md(self):
         (self.project / "CLAUDE.md").write_text("use tabs")
         self.assertIn("use tabs", instructions_block(self.project, stop=self.root))

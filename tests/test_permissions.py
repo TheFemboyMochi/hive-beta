@@ -1,3 +1,5 @@
+import threading
+import time
 import unittest
 
 from jarvis.permissions import Guard
@@ -284,3 +286,37 @@ class SafetyRulesTest(unittest.TestCase):
         open_guard = Guard(interactive=False)
         self.assertTrue(open_guard.check(make_skill("web.fetch", "read"), {}).allowed)
         self.assertEqual(open_guard.drain(), [])
+
+
+class ParallelApprovalTest(unittest.TestCase):
+    """Two tools in one round both need a yes (the stuck-card bug)."""
+
+    def test_parallel_asks_are_put_one_at_a_time_and_always_covers_the_rest(self):
+        live = []
+        overlap = []
+        calls = []
+
+        def ask(name, risk, args):
+            calls.append(name)
+            live.append(name)
+            if len(live) > 1:
+                overlap.append(list(live))
+            time.sleep(0.05)
+            live.remove(name)
+            return "always"
+
+        guard = Guard(ask=ask, interactive=True)
+        registry = registry_with(make_skill(), guard)
+        results = []
+        threads = [
+            threading.Thread(target=lambda: results.append(registry.dispatch("notes.add", {})))
+            for _ in range(3)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(5)
+        self.assertEqual(overlap, [])
+        self.assertTrue(all(result.ok for result in results))
+        self.assertEqual(len(results), 3)
+        self.assertEqual(calls, ["notes.add"])  # the first "always" answered the other two

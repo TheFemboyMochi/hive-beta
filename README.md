@@ -75,6 +75,21 @@ most distributions). The browser works the same, and needs nothing extra.
 **Just the terminal:** `make text` starts a chat in the terminal. `/help`
 lists the commands.
 
+### Updating
+
+Close Hive, then:
+
+- **Windows:** double-click **`update.cmd`** (or run `hive.cmd update`).
+- **Linux:** `./hive update`.
+
+It downloads the newest version (or runs `git pull` if you cloned) and keeps
+your `.env`, `config.toml`, memory, profile and personas. Coming from v0.1?
+That version has no updater yet, so do it by hand once: unzip this release into
+a new folder, copy `.env`, `config.toml`, `User.md`, `terms.txt` and the `data`
+and `personas` folders across from the old one, then run `setup.cmd` (Linux:
+`make setup`). Every update after that is one command. If you cloned with git,
+`git pull` is all you need.
+
 ### Choosing a model
 
 Hive ships pointed at one OpenAI-style provider, and you can add as many as

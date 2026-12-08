@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from . import claude_code, modes
-from .brain import Brain, BrainError
+from .brain import Brain, BrainError, TurnCancelled
 from .commands import expand as expand_command
 from .commands import load_commands, parse_invocation
 from .config import Config
@@ -116,6 +116,9 @@ def format_search(results: list[dict]) -> str:
             f"   {item.get('url', '')}"
         )
     return "\n".join(lines)
+
+
+STOPPED_REPLY = "(stopped by the user before answering)"
 
 
 @dataclass
@@ -320,7 +323,14 @@ def run_turn(
     mode: str = modes.DEFAULT,
     context_tokens: int = 0,
     max_tokens: int | None = None,
+    cancelled=None,
 ) -> TurnOutcome:
+    """`cancelled`, when given, is polled between model and tool rounds; once it
+    returns true the turn raises TurnCancelled instead of going on."""
+    def check() -> None:
+        if cancelled is not None and cancelled():
+            raise TurnCancelled()
+
     denied = deny or set()
     sized = {"max_tokens": max_tokens} if max_tokens else {}
     tool_calls: list[str] = []
@@ -344,7 +354,9 @@ def run_turn(
             ]
         if context_tokens:
             prune_tool_results(messages, int(context_tokens * 0.7))
+        check()
         result = brain.chat(messages, tools, model=model, **sized)
+        check()  # stopped while the model was thinking: drop what it said
         llm_ms += result.elapsed_ms
         truncated = result.finish_reason == "length"
         for key, value in result.usage.items():
@@ -392,6 +404,7 @@ def run_turn(
                     args = {}
                 tool_calls.append(name)
                 parsed.append((name, args))
+            check()  # never start tools for a turn that was stopped
             for call, (name, args), outcome in zip(
                 calls, parsed, _dispatch_all(registry, parsed)
             ):
@@ -429,6 +442,7 @@ def run_turn(
                 else "you ended without writing an answer"
             )
             closing = _closing_reply(brain, messages, model, why, max_tokens)
+            check()
             llm_ms += closing["ms"]
             for key, value in closing["usage"].items():
                 if isinstance(value, int):
@@ -453,10 +467,15 @@ def run_turn(
             work,
         )
 
+    check()
     closing = _closing_reply(
         brain, messages, model, f"you used all {max_rounds} tool rounds for this turn", max_tokens
     )
+    check()
     llm_ms += closing["ms"]
+    for key, value in closing["usage"].items():
+        if isinstance(value, int):
+            usage[key] = usage.get(key, 0) + value
     if closing["thinking"]:
         thoughts.append(closing["thinking"])
     reply = closing["text"] or f"(stopped after {max_rounds} tool rounds without an answer)"
@@ -625,6 +644,7 @@ class Conversation:
         self.turn = 0
         self.last_input = ""
         self.on_tool = None  # optional callback for a live activity trail
+        self.cancelled = None  # optional () -> bool; true stops the running turn
         self.model_override = ""  # a model picked in the window; empty follows the router
         self.workspace = workspace or Workspace(
             workdir=Path(cfg.tools.workdir or cfg.tools.roots[0]),
@@ -846,6 +866,7 @@ class Conversation:
             self.set_mode(prepared.command_mode)
         collapse_tool_exchanges(self.messages)
         self.messages.append(prepared.user_message)
+        kept = len(self.messages)
         self.workspace.turn = turn_key if turn_key is not None else self.turn
         output = None
         if self.mode == "code":
@@ -864,6 +885,7 @@ class Conversation:
                 mode=self.mode,
                 edits=self.guard.policy_for("file.write"),
                 shell=self.guard.policy_for("shell.run"),
+                cancelled=self.cancelled,
             )
         )
         try:
@@ -880,7 +902,23 @@ class Conversation:
                 mode=self.mode,
                 context_tokens=self.cfg.brain.context_tokens,
                 max_tokens=output,
+                cancelled=self.cancelled,
             )
+        except TurnCancelled:
+            # Keep the question, drop any half-finished tool exchange, and say
+            # plainly that there was no answer, so the next turn alternates
+            # user/assistant and the model knows it was cut off.
+            del self.messages[kept:]
+            self.messages.append({"role": "assistant", "content": STOPPED_REPLY})
+            self.guard.drain()
+            raise
+        except BrainError:
+            # The provider failed mid-turn. Drop any half-finished tool
+            # exchange so the history ends on the question (retry relies on
+            # that) and clear approvals that belonged to the failed turn.
+            del self.messages[kept:]
+            self.guard.drain()
+            raise
         finally:
             self.workspace.turn = None
             claude_code.TURN.reset(claude_turn)

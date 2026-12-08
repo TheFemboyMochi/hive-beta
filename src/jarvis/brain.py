@@ -46,6 +46,10 @@ class BrainError(RuntimeError):
     """The model could not be reached or returned something unusable."""
 
 
+class TurnCancelled(Exception):
+    """The user stopped the turn. Not an error: nothing is reported as failed."""
+
+
 @dataclass
 class ChatResult:
     message: dict[str, Any]

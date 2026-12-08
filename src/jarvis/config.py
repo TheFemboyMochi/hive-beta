@@ -120,6 +120,10 @@ class UiConfig:
     typewriter: bool = True
     typewriter_cps: int = 500
     spinner: bool = True
+    idle_minutes: int = 5  # sleep screen after this long untouched; 0 turns it off
+
+
+IDLE_MAX_MINUTES = 240
 
 
 @dataclass(frozen=True)
@@ -228,6 +232,7 @@ class FeedbackConfig:
     directory: Path
     webhook: str = ""  # optional POST target; empty keeps feedback on disk
     format: str = "auto"  # auto, json, discord or ntfy
+    issues: str = ""  # a GitHub repo URL; offers "post as an issue" when sending fails
 
 
 @dataclass(frozen=True)
@@ -503,6 +508,7 @@ def load_config(path: Path | None = None) -> Config:
             directory=feedback_dir,
             webhook=str(feedback_cfg.get("webhook", "")),
             format=str(feedback_cfg.get("format", "auto")),
+            issues=str(feedback_cfg.get("issues", "")),
         ),
         server=ServerConfig(
             host=str(server.get("host", "127.0.0.1")),
@@ -514,6 +520,7 @@ def load_config(path: Path | None = None) -> Config:
             typewriter=bool(ui.get("typewriter", True)),
             typewriter_cps=int(ui.get("typewriter_cps", 500)),
             spinner=bool(ui.get("spinner", True)),
+            idle_minutes=max(0, min(IDLE_MAX_MINUTES, int(ui.get("idle_minutes", 5)))),
         ),
         voice=VoiceConfig(
             device=str(voice.get("device", "default")),

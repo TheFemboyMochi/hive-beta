@@ -192,6 +192,27 @@ class ServerTest(unittest.TestCase):
     def test_unknown_static_path_is_404(self):
         self.assert_client_error(lambda: self.get_raw("/nope.txt"), 404)
 
+    def test_foreign_host_header_is_refused(self):
+        # DNS rebinding: a page on evil.example resolved to 127.0.0.1.
+        request = Request(self.url("/api/state"), headers={"Host": f"evil.example:{self.port}"})
+        self.assert_client_error(lambda: urlopen(request, timeout=15), 403)
+        write = Request(
+            self.url("/api/sessions"),
+            data=b"{}",
+            method="POST",
+            headers={
+                "Host": f"evil.example:{self.port}",
+                "Origin": f"http://evil.example:{self.port}",
+                "Content-Type": "application/json",
+            },
+        )
+        self.assert_client_error(lambda: urlopen(write, timeout=15), 403)
+
+    def test_localhost_host_header_is_accepted(self):
+        request = Request(self.url("/api/state"), headers={"Host": f"localhost:{self.port}"})
+        with urlopen(request, timeout=15) as response:
+            self.assertEqual(response.status, 200)
+
     # -- sessions -------------------------------------------------------
 
     def test_create_list_and_open(self):

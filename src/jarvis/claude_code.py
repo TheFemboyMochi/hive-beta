@@ -30,9 +30,9 @@ import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
-from .brain import BrainError, ChatResult
+from .brain import BrainError, ChatResult, TurnCancelled
 
 # What the current turn allows. Set by Conversation around run_turn, read here.
 TURN: contextvars.ContextVar["TurnContext | None"] = contextvars.ContextVar(
@@ -71,6 +71,7 @@ class TurnContext:
     mode: str
     edits: str  # Hive's file_writes policy: allow / ask / deny
     shell: str  # Hive's shell policy
+    cancelled: Callable[[], bool] | None = None  # true: kill the run, the user stopped
 
 
 def find_claude() -> str | None:
@@ -170,6 +171,57 @@ def _denials(result: dict) -> list[str]:
     return out
 
 
+def _kill(proc: subprocess.Popen) -> None:
+    """Stop the run and anything it started (its shell commands, its tools)."""
+    try:
+        if os.name == "posix":
+            os.killpg(proc.pid, 9)
+        else:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True, check=False,
+            )
+    except OSError:
+        pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+    try:
+        proc.communicate(timeout=5)
+    except Exception:
+        pass
+
+
+def _run(
+    command: list[str], prompt: str, workdir: str, env: dict[str, str],
+    timeout_s: int, cancelled: Callable[[], bool] | None,
+) -> subprocess.CompletedProcess:
+    """`claude -p`, but stoppable: the user's Stop kills it within a moment."""
+    extra: dict[str, Any] = (
+        {"start_new_session": True} if os.name == "posix"
+        else {"creationflags": getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)}
+    )
+    proc = subprocess.Popen(
+        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, encoding="utf-8", errors="replace", cwd=workdir, env=env, **extra,
+    )
+    deadline = time.monotonic() + timeout_s
+    pending: str | None = prompt
+    while True:
+        try:
+            out, err = proc.communicate(pending, timeout=0.25)
+            return subprocess.CompletedProcess(command, proc.returncode, out, err)
+        except subprocess.TimeoutExpired:
+            pending = None  # already written; a retry must not send it twice
+        if cancelled is not None and cancelled():
+            _kill(proc)
+            raise TurnCancelled()
+        if time.monotonic() > deadline:
+            _kill(proc)
+            raise BrainError(f"Claude Code took longer than {timeout_s // 60} minutes and was stopped")
+
+
 class ClaudeCodeBrain:
     """Duck-typed to Brain: chat(), catalog(), warm(), close()."""
 
@@ -214,13 +266,10 @@ class ClaudeCodeBrain:
         try:
             with os.fdopen(handle, "w", encoding="utf-8") as out:
                 out.write(NOTE + ("\n\n" + system if system else ""))
-            proc = subprocess.run(
-                self.command(model, briefing, ctx), input=prompt, capture_output=True,
-                text=True, encoding="utf-8", errors="replace",
-                cwd=workdir, env=env, timeout=self.timeout_s,
+            proc = _run(
+                self.command(model, briefing, ctx), prompt, workdir, env,
+                self.timeout_s, ctx.cancelled if ctx else None,
             )
-        except subprocess.TimeoutExpired:
-            raise BrainError(f"Claude Code took longer than {self.timeout_s // 60} minutes and was stopped")
         except OSError as exc:
             raise BrainError(f"could not start Claude Code: {exc}")
         finally:

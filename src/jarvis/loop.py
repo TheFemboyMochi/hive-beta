@@ -277,10 +277,11 @@ def run_text(cfg: Config, voice_mode: bool = False) -> int:
             report = conv.send(prepared, via)
         except BrainError as exc:
             pending.clear()
-            if len(conv.messages) > 1:
+            # Conversation.send trims back to the question; drop it too so the
+            # next line does not follow an unanswered user message.
+            if len(conv.messages) > 1 and conv.messages[-1].get("role") == "user":
                 conv.messages.pop()
             conv.turn -= 1
-            guard.drain()
             print(f"  (brain error) {exc}\n")
             return
 
@@ -701,7 +702,7 @@ def run_text(cfg: Config, voice_mode: bool = False) -> int:
             except (FileNotFoundError, ValueError) as exc:
                 print(f"  {exc}\n")
                 continue
-            send(message, f"[image] {question}".strip(), "")
+            send(Prepared(user_message=message, transcript=f"[image] {question}".strip()))
             continue
 
         respond(raw)

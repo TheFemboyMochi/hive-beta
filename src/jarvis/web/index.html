@@ -63,6 +63,7 @@
           </div>
         </div>
       </div>
+      <div class="queue" id="queue" hidden aria-label="Queued messages"></div>
       <div class="input-row">
         <button id="mic" title="Speak instead of typing" aria-pressed="false">
           <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
@@ -74,7 +75,7 @@
         <button id="send" title="Send (Enter)">Send</button>
       </div>
       <div class="hint">
-        <span>Enter sends, Shift+Enter breaks the line.</span>
+        <span id="hint-keys">Enter sends, Shift+Enter breaks the line.</span>
         <span id="hint-persona">HIVE is listening</span>
       </div>
     </div>
@@ -100,6 +101,7 @@
       <button class="sheet-tab" data-pane="profile">Profile</button>
       <button class="sheet-tab" data-pane="safety">Safety</button>
       <button class="sheet-tab" data-pane="voice">Voice</button>
+      <button class="sheet-tab" data-pane="window">Window</button>
       <button class="sheet-tab" data-pane="import">Import</button>
       <button class="sheet-tab" data-pane="phone">Phone</button>
       <button class="sheet-tab" data-pane="feedback">Feedback</button>

@@ -3,4 +3,7 @@
 HIVE_CWD="$PWD"
 cd "$(dirname "$(readlink -f "$0")")" || exit 1
 export PYTHONPATH=src
+if [ "$1" = "update" ]; then
+  exec .venv/bin/python -m jarvis update
+fi
 exec .venv/bin/python -m jarvis window --dir "$HIVE_CWD" "$@"
